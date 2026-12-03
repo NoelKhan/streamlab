@@ -1,0 +1,13 @@
+{
+  "identities": [
+    {
+      "name": "streamlab",
+      "credentials": [{ "accessKey": "streamlab", "secretKey": "streamlab-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    },
+    {
+      "name": "anonymous",
+      "actions": ["Read:streamlab-media"]
+    }
+  ]
+}

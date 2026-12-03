@@ -1,0 +1,84 @@
+# Local infrastructure for streamlab. Image tags are pinned on purpose.
+name: ${COMPOSE_PROJECT_NAME:-streamlab}
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_DB: streamlab
+      POSTGRES_USER: streamlab
+      POSTGRES_PASSWORD: streamlab
+    ports:
+      - '5433:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb.sql:/docker-entrypoint-initdb.d/10-streamlab-test.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U streamlab -d streamlab']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Single-container SeaweedFS (master, volume, filer, S3). Only the S3 port is published:
+  # the filer's 8888 would clash with MediaMTX HLS.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.56
+    command:
+      - server
+      - -dir=/data
+      - -master.volumeSizeLimitMB=256
+      - -volume.max=30
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - '9000:8333'
+    volumes:
+      - seaweeddata:/data
+      - ./s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl -s -o /dev/null http://localhost:8333/ && curl -sf -o /dev/null http://localhost:9333/cluster/status',
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: creates the buckets. streamlab-uploads is private; streamlab-media is
+  # anonymously readable (see s3.json).
+  seaweedfs-init:
+    image: chrislusf/seaweedfs:4.56
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    restart: 'no'
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        for b in streamlab-uploads streamlab-media; do
+          printf 's3.bucket.list\n' | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888 | grep -q "^  $$b[[:space:]]" \
+            || printf "s3.bucket.create -name $$b\n" | weed shell -master=seaweedfs:9333 -filer=seaweedfs:8888
+        done
+        echo "buckets ready"
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.22.0-ffmpeg
+    environment:
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-internal-token}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    ports:
+      - '1935:1935'
+      - '8888:8888'
+      - '9997:9997'
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+      - ../.data/recordings:/recordings
+
+volumes:
+  pgdata:
+  seaweeddata:

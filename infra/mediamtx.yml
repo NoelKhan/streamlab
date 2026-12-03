@@ -1,0 +1,31 @@
+# MediaMTX config for streamlab. INTERNAL_TOKEN is read from the container env.
+logLevel: info
+
+api: yes
+apiAddress: :9997
+
+rtmp: yes
+rtmpAddress: :1935
+
+hls: yes
+hlsAddress: :8888
+hlsAlwaysRemux: no
+hlsVariant: lowLatency
+hlsAllowOrigins: ['*']
+
+rtsp: no
+webrtc: no
+srt: no
+
+# Publishers and readers are authorised by the backend.
+authMethod: http
+authHTTPAddress: http://host.docker.internal:8080/internal/mediamtx/auth?token=${INTERNAL_TOKEN}
+
+paths:
+  '~^live/(.+)$':
+    record: yes
+    recordFormat: fmp4
+    recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+    recordSegmentDuration: 10s
+    runOnReady: wget -qO- --post-data "path=$MTX_PATH" "http://host.docker.internal:8080/internal/mediamtx/ready?token=${INTERNAL_TOKEN}"
+    runOnNotReady: wget -qO- --post-data "path=$MTX_PATH" "http://host.docker.internal:8080/internal/mediamtx/not-ready?token=${INTERNAL_TOKEN}"

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.next/
+.data/
+*.mp4
+*.ts.bak
+.env
+.env.local
+coverage/
+*.tsbuildinfo
