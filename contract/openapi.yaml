@@ -201,6 +201,7 @@ paths:
       description: |
         Only videos with visibility `public` and status `ready`. Ordered by `created_at desc,
         id desc`. `q` and `tag` combine with AND. `next_cursor` is null on the last page.
+        An invalid `cursor` (or invalid `limit`) is 400 `validation_error`.
       security: []
       parameters:
         - name: q
@@ -304,7 +305,7 @@ paths:
       tags: [videos]
       operationId: updateVideo
       summary: '[O] Update video metadata'
-      description: Check order is documented in the API description (401, 403, 404, then 400).
+      description: 'Check order: 401 (no session), 403 (role), 404 (missing or not owner), 400 (validation). There is no 409.'
       requestBody:
         required: true
         content:
@@ -336,6 +337,7 @@ paths:
       tags: [videos]
       operationId: deleteVideo
       summary: '[O] Delete a video and its stored objects'
+      description: 'Check order: 401 (no session), 403 (role), 404 (missing or not owner). There is no 409 or 400.'
       responses:
         '204': { description: Deleted }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -348,7 +350,7 @@ paths:
       tags: [videos]
       operationId: completeUpload
       summary: '[O] Mark the upload finished and queue transcoding'
-      description: Check order is 401, 403, 404, 409 (status not draft), then 400 (source object missing).
+      description: 'Check order: 401 (no session), 403 (role), 404 (missing or not owner), 409 (status not draft), 400 (source object missing).'
       responses:
         '202':
           description: Accepted; status moves to `uploaded` and a transcode job is queued
@@ -481,7 +483,7 @@ paths:
       tags: [channels]
       operationId: rotateStreamKey
       summary: '[O] Replace the stream key'
-      description: Check order is documented in the API description (401, 403, 404).
+      description: 'Check order: 401 (no session), 403 (role), 404 (missing or not owner). There is no 409 or 400.'
       responses:
         '200':
           description: New key; the old one stops working
@@ -503,6 +505,9 @@ paths:
       tags: [channels]
       operationId: channelHeartbeat
       summary: Record a viewer heartbeat and return the live viewer count
+      description: |
+        Unknown channel is 404. An existing but offline channel is 200 with the computed count
+        (distinct heartbeats in the last 30 seconds).
       security: []
       requestBody:
         required: true
@@ -561,8 +566,10 @@ paths:
       operationId: mediamtxReady
       summary: MediaMTX runOnReady hook; marks a channel live
       description: |
-        For path `live/<channelId>`: sets channels.live=true and live_since=now(), and inserts
-        a live_sessions row. Wrong or missing token is 404.
+        For path `live/<channelId>` of an existing channel: sets channels.live=true and
+        live_since=now(), and inserts a live_sessions row. Wrong or missing token is 404.
+        A `path` that is not `live/<existing channel uuid>` is a 204 no-op (nothing changed).
+        Idempotent: a second ready while the channel is already live changes nothing.
       security: []
       parameters:
         - $ref: '#/components/parameters/InternalToken'
@@ -583,6 +590,8 @@ paths:
         For path `live/<channelId>`: sets channels.live=false and live_since=null, sets
         live_sessions.ended_at=now() on the open session, and enqueues a `finalize_recording`
         job with payload `{live_session_id}`. Wrong or missing token is 404.
+        A `path` that is not `live/<existing channel uuid>` is a 204 no-op (nothing changed).
+        Idempotent: a not-ready with no open live session changes nothing and enqueues nothing.
       security: []
       parameters:
         - $ref: '#/components/parameters/InternalToken'
