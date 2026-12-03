@@ -1,4 +1,6 @@
-# MediaMTX config for streamlab. INTERNAL_TOKEN is read from the container env.
+# MediaMTX config for streamlab. MediaMTX does not expand ${VAR} in this file, so the token in
+# authHTTPAddress is supplied by compose via MTX_AUTHHTTPADDRESS (infra/compose.yaml); the
+# runOn* commands are expanded by the shell from the container env INTERNAL_TOKEN.
 logLevel: info
 
 api: yes
@@ -19,7 +21,8 @@ srt: no
 
 # Publishers and readers are authorised by the backend.
 authMethod: http
-authHTTPAddress: http://host.docker.internal:8080/internal/mediamtx/auth?token=${INTERNAL_TOKEN}
+# Overridden by MTX_AUTHHTTPADDRESS in compose, which appends ?token=$INTERNAL_TOKEN.
+authHTTPAddress: http://host.docker.internal:8080/internal/mediamtx/auth
 
 paths:
   '~^live/(.+)$':
