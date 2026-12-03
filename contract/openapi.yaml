@@ -1,0 +1,839 @@
+openapi: 3.1.0
+info:
+  title: streamlab API
+  version: 1.0.0
+  description: |
+    Contract shared by every streamlab backend (TypeScript, Python, Go) and the web app.
+    All bodies are JSON unless stated otherwise. Errors everywhere use
+    `{"error": {"code": string, "message": string}}`.
+
+    Error codes: `validation_error` 400, `unauthorized` 401, `forbidden` 403, `not_found` 404,
+    `conflict` 409, `rate_limited` 429, `internal` 500.
+
+    Auth is a session cookie named `sl_session` (HttpOnly, SameSite=Lax, Path=/, 30 days).
+    The cookie value is 32 random bytes encoded base64url; the server stores only its sha256.
+
+    Roles: `viewer`, `creator`, `admin`. `[C]` below means creator or admin; `[O]` means the
+    resource owner or admin.
+
+    Object storage layout (part of the contract; SeaweedFS S3 at http://localhost:9000):
+
+    - Bucket `streamlab-uploads` (private) holds uploaded sources at `<videoId>/source`.
+    - Bucket `streamlab-media` (anonymous read) holds outputs under `videos/<id>/`:
+      `master.m3u8`, `v<height>/...` (rendition playlists and segments), `poster.jpg`,
+      `sprite.jpg`, `thumbnails.vtt`.
+    - Public playback URLs look like
+      `http://localhost:9000/streamlab-media/videos/<id>/master.m3u8`.
+    - Live streams are served by MediaMTX at `http://localhost:8888/live/<channelId>/index.m3u8`;
+      RTMP ingest is `rtmp://localhost:1935/live`.
+  x-storage-layout:
+    uploads_bucket: streamlab-uploads
+    media_bucket: streamlab-media
+    source_key: '<videoId>/source'
+    output_prefix: 'videos/<id>/'
+    outputs:
+      - master.m3u8
+      - 'v<height>/...'
+      - poster.jpg
+      - sprite.jpg
+      - thumbnails.vtt
+    public_url_example: http://localhost:9000/streamlab-media/videos/<id>/master.m3u8
+servers:
+  - url: http://localhost:8080
+    description: Local backend
+tags:
+  - name: auth
+    description: Accounts and sessions
+  - name: videos
+    description: On-demand video
+  - name: channels
+    description: Live channels
+  - name: internal
+    description: MediaMTX hooks, token protected
+  - name: ops
+    description: Health and metrics
+paths:
+  /api/auth/signup:
+    post:
+      tags: [auth]
+      operationId: signup
+      summary: Create an account and start a session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              additionalProperties: false
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 10 }
+                role:
+                  type: string
+                  enum: [viewer, creator]
+                  default: viewer
+      responses:
+        '201':
+          description: Account created. Sets the `sl_session` cookie.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in and start a session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              additionalProperties: false
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Logged in. Sets the `sl_session` cookie.
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SetSessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      security: []
+      responses:
+        '204':
+          description: Logged out. Clears the `sl_session` cookie.
+  /api/auth/me:
+    get:
+      tags: [auth]
+      operationId: me
+      summary: The signed-in user
+      responses:
+        '200':
+          description: The current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/auth/password-reset/request:
+    post:
+      tags: [auth]
+      operationId: requestPasswordReset
+      summary: Request a password reset link
+      description: |
+        Always answers 202 whether or not the email exists. The reset link is logged by the
+        server as `reset_link` (no email is sent). Tokens expire after 1 hour.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '202': { description: Accepted }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/auth/password-reset/confirm:
+    post:
+      tags: [auth]
+      operationId: confirmPasswordReset
+      summary: Set a new password using a reset token
+      description: Invalidates all of the user's sessions.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 10 }
+      responses:
+        '204': { description: Password changed; all sessions invalidated }
+        '400':
+          description: Validation failure, or the token is invalid, expired or already used
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/videos:
+    get:
+      tags: [videos]
+      operationId: listVideos
+      summary: List public, ready videos, newest first
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive substring match (ILIKE) on title
+          schema: { type: string }
+        - name: tag
+          in: query
+          schema: { type: string }
+        - name: cursor
+          in: query
+          description: Opaque cursor from a previous `next_cursor`
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        '200':
+          description: A page of videos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/VideoSummary' }
+                  next_cursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/ValidationError' }
+    post:
+      tags: [videos]
+      operationId: createVideo
+      summary: '[C] Create a draft video and get a presigned upload URL'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, size_bytes]
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                description: { type: string, maxLength: 5000 }
+                tags:
+                  type: array
+                  items: { type: string, minLength: 1, maxLength: 40 }
+                  maxItems: 20
+                visibility: { $ref: '#/components/schemas/Visibility' }
+                size_bytes:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483648
+                  description: Source size in bytes; at most 2 GB (2147483648)
+      responses:
+        '201':
+          description: Draft created. PUT the file to `upload.url`, then call upload-complete.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [video, upload]
+                properties:
+                  video: { $ref: '#/components/schemas/Video' }
+                  upload: { $ref: '#/components/schemas/UploadTarget' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/videos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [videos]
+      operationId: getVideo
+      summary: Get a video
+      description: |
+        Public and unlisted ready videos are visible to anyone; otherwise only the owner or an
+        admin. Anything not allowed is 404. `resume_at` is present for a signed-in viewer with
+        saved progress; `playback` is present when status is `ready`.
+      security: []
+      responses:
+        '200':
+          description: The video
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Video' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [videos]
+      operationId: updateVideo
+      summary: '[O] Update video metadata'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                description: { type: string, maxLength: 5000 }
+                tags:
+                  type: array
+                  items: { type: string, minLength: 1, maxLength: 40 }
+                  maxItems: 20
+                visibility: { $ref: '#/components/schemas/Visibility' }
+      responses:
+        '200':
+          description: The updated video
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Video' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [videos]
+      operationId: deleteVideo
+      summary: '[O] Delete a video and its stored objects'
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/videos/{id}/upload-complete:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [videos]
+      operationId: completeUpload
+      summary: '[O] Mark the upload finished and queue transcoding'
+      responses:
+        '202':
+          description: Accepted; status moves to `uploaded` and a transcode job is queued
+        '400':
+          description: The source object is missing from storage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Video status is not `draft`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/videos/{id}/progress:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [videos]
+      operationId: saveProgress
+      summary: Save the signed-in user's playback position
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [position_s]
+              additionalProperties: false
+              properties:
+                position_s: { type: number, minimum: 0 }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/me/videos:
+    get:
+      tags: [videos]
+      operationId: listMyVideos
+      summary: "[C] The caller's own videos in any status, newest first"
+      responses:
+        '200':
+          description: Videos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Video' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/channels:
+    post:
+      tags: [channels]
+      operationId: createChannel
+      summary: '[C] Create a live channel'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                recording_visibility:
+                  $ref: '#/components/schemas/Visibility'
+      responses:
+        '201':
+          description: Channel created. `stream_key` is shown only this once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channel, stream_key, ingest]
+                properties:
+                  channel: { $ref: '#/components/schemas/Channel' }
+                  stream_key: { type: string }
+                  ingest: { $ref: '#/components/schemas/Ingest' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/channels/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [channels]
+      operationId: getChannel
+      summary: Get a channel
+      security: []
+      responses:
+        '200':
+          description: The channel, including live state and viewer count
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/me/channels:
+    get:
+      tags: [channels]
+      operationId: listMyChannels
+      summary: "[C] The caller's channels"
+      responses:
+        '200':
+          description: Channels
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Channel' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/channels/{id}/rotate-key:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [channels]
+      operationId: rotateStreamKey
+      summary: '[O] Replace the stream key'
+      responses:
+        '200':
+          description: New key; the old one stops working
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stream_key, ingest]
+                properties:
+                  stream_key: { type: string }
+                  ingest: { $ref: '#/components/schemas/Ingest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/channels/{id}/heartbeat:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [channels]
+      operationId: channelHeartbeat
+      summary: Record a viewer heartbeat and return the live viewer count
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [viewer_id]
+              additionalProperties: false
+              properties:
+                viewer_id: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        '200':
+          description: Viewers seen in the last 30 seconds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [viewers]
+                properties:
+                  viewers: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /internal/mediamtx/auth:
+    post:
+      tags: [internal]
+      operationId: mediamtxAuth
+      summary: MediaMTX external authentication hook
+      description: |
+        Called by MediaMTX. A missing or wrong `token` yields 404 (the route appears not to
+        exist). For `action=publish` on path `live/<channelId>` the query `key=<secret>` must
+        match the channel's stream key; reads are allowed.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/InternalToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MediaMtxAuthRequest' }
+      responses:
+        '200': { description: Allowed }
+        '401': { description: Not allowed }
+        '404': { description: Wrong or missing token }
+  /internal/mediamtx/ready:
+    post:
+      tags: [internal]
+      operationId: mediamtxReady
+      summary: MediaMTX runOnReady hook; marks a channel live
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/InternalToken'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/MediaMtxPathForm' }
+      responses:
+        '204': { description: Recorded }
+        '404': { description: Wrong or missing token }
+  /internal/mediamtx/not-ready:
+    post:
+      tags: [internal]
+      operationId: mediamtxNotReady
+      summary: MediaMTX runOnNotReady hook; marks a channel offline
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/InternalToken'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: '#/components/schemas/MediaMtxPathForm' }
+      responses:
+        '204': { description: Recorded }
+        '404': { description: Wrong or missing token }
+  /healthz:
+    get:
+      tags: [ops]
+      operationId: healthz
+      summary: Liveness probe
+      security: []
+      responses:
+        '200':
+          description: Alive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean, const: true }
+  /readyz:
+    get:
+      tags: [ops]
+      operationId: readyz
+      summary: Readiness probe (database and object storage)
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+        '503':
+          description: A dependency is down
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+  /metrics:
+    get:
+      tags: [ops]
+      operationId: metrics
+      summary: Prometheus metrics
+      security: []
+      responses:
+        '200':
+          description: Prometheus text exposition format
+          content:
+            text/plain:
+              schema: { type: string }
+security:
+  - sessionCookie: []
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: sl_session
+  headers:
+    SetSessionCookie:
+      description: '`sl_session=<token>; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000`'
+      schema: { type: string }
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    InternalToken:
+      name: token
+      in: query
+      required: true
+      description: Shared secret between MediaMTX and the backend
+      schema: { type: string }
+  responses:
+    ValidationError:
+      description: Invalid request (`validation_error`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: validation_error, message: password must be at least 10 characters } }
+    Unauthorized:
+      description: Not signed in or bad credentials (`unauthorized`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: unauthorized, message: authentication required } }
+    Forbidden:
+      description: Signed in but not allowed (`forbidden`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: forbidden, message: creator role required } }
+    NotFound:
+      description: Missing or not visible to the caller (`not_found`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: not_found, message: not found } }
+    Conflict:
+      description: State conflict, such as an email already taken (`conflict`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: conflict, message: email already registered } }
+    RateLimited:
+      description: Too many requests (`rate_limited`)
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: { code: rate_limited, message: too many requests } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - validation_error
+                - unauthorized
+                - forbidden
+                - not_found
+                - conflict
+                - rate_limited
+                - internal
+            message: { type: string }
+    Role:
+      type: string
+      enum: [viewer, creator, admin]
+    Visibility:
+      type: string
+      enum: [private, unlisted, public]
+    VideoStatus:
+      type: string
+      enum: [draft, uploaded, processing, ready, failed]
+    User:
+      type: object
+      required: [id, email, role, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Role' }
+        created_at: { type: string, format: date-time }
+    Playback:
+      type: object
+      required: [hls, poster, thumbnails_vtt]
+      properties:
+        hls:
+          type: string
+          format: uri
+          description: 'e.g. http://localhost:9000/streamlab-media/videos/<id>/master.m3u8'
+        poster: { type: string, format: uri }
+        thumbnails_vtt: { type: string, format: uri }
+    VideoSummary:
+      type: object
+      required: [id, title, tags, duration_s, created_at, published_at, poster]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        duration_s: { type: [number, 'null'] }
+        poster: { type: [string, 'null'], format: uri }
+        created_at: { type: string, format: date-time }
+        published_at: { type: [string, 'null'], format: date-time }
+    Video:
+      type: object
+      required:
+        - id
+        - owner_id
+        - title
+        - description
+        - tags
+        - visibility
+        - status
+        - progress
+        - duration_s
+        - width
+        - height
+        - origin
+        - error
+        - created_at
+        - published_at
+      properties:
+        id: { type: string, format: uuid }
+        owner_id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        visibility: { $ref: '#/components/schemas/Visibility' }
+        status: { $ref: '#/components/schemas/VideoStatus' }
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Transcode progress percent
+        duration_s: { type: [number, 'null'] }
+        width: { type: [integer, 'null'] }
+        height: { type: [integer, 'null'] }
+        origin:
+          type: string
+          enum: [upload, live]
+        error: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        published_at: { type: [string, 'null'], format: date-time }
+        playback:
+          description: Present only when status is `ready`
+          $ref: '#/components/schemas/Playback'
+        resume_at:
+          type: number
+          minimum: 0
+          description: Saved position for the signed-in viewer, when any
+    UploadTarget:
+      type: object
+      required: [url, method, headers]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Presigned PUT URL into `streamlab-uploads` at `<videoId>/source`
+        method:
+          type: string
+          const: PUT
+        headers:
+          type: object
+          additionalProperties: { type: string }
+    Ingest:
+      type: object
+      required: [server, key]
+      properties:
+        server:
+          type: string
+          examples: ['rtmp://localhost:1935/live']
+        key:
+          type: string
+          description: '`<channelId>?key=<secret>`'
+    Channel:
+      type: object
+      required: [id, owner_id, name, recording_visibility, live, live_since, viewers, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        owner_id: { type: string, format: uuid }
+        name: { type: string }
+        recording_visibility: { $ref: '#/components/schemas/Visibility' }
+        live: { type: boolean }
+        live_since: { type: [string, 'null'], format: date-time }
+        viewers:
+          type: integer
+          minimum: 0
+          description: Heartbeats seen in the last 30 seconds
+        created_at: { type: string, format: date-time }
+        playback:
+          type: object
+          description: Present only while live
+          required: [hls]
+          properties:
+            hls:
+              type: string
+              format: uri
+              description: 'http://localhost:8888/live/<channelId>/index.m3u8'
+    MediaMtxAuthRequest:
+      type: object
+      description: Body MediaMTX posts to the external auth hook
+      required: [action, path]
+      properties:
+        user: { type: string }
+        password: { type: string }
+        ip: { type: string }
+        action:
+          type: string
+          enum: [publish, read, playback, api, metrics, pprof]
+        path: { type: string }
+        protocol: { type: string }
+        id: { type: [string, 'null'] }
+        query: { type: string }
+      additionalProperties: true
+    MediaMtxPathForm:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+          description: MediaMTX path, `live/<channelId>`
+    Readiness:
+      type: object
+      required: [db, storage]
+      properties:
+        db: { type: boolean }
+        storage: { type: boolean }
