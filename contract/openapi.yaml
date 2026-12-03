@@ -449,7 +449,7 @@ paths:
       summary: Get a channel
       description: |
         Channels are visible to anyone. The session cookie is optional. `viewers` is the number
-        of distinct viewer heartbeats in the last 30 seconds, and 0 when offline. `playback` is
+        of distinct viewer heartbeats in the last 30 seconds, and 0 when offline (a read; the heartbeat response is computed the same way live or offline). `playback` is
         present only while `live` is true, omitted otherwise, never null.
       security:
         - {}
@@ -522,8 +522,10 @@ paths:
       responses:
         '200':
           description: |
-            Distinct viewer heartbeats in the last 30 seconds (including this one); 0 when the
-            channel is offline
+            The heartbeat was recorded. `viewers` is the number of distinct viewers seen in the
+            last 30 seconds, including this one, computed the same way whether the channel is
+            live or offline (so it is at least 1). Unlike the read-only Channel `viewers`
+            field, this response never reports 0 for an offline channel.
           content:
             application/json:
               schema:
@@ -579,7 +581,7 @@ paths:
           application/x-www-form-urlencoded:
             schema: { $ref: '#/components/schemas/MediaMtxPathForm' }
       responses:
-        '204': { description: Recorded }
+        '204': { description: 'No content (recorded, or ignored as a no-op)' }
         '404': { description: Wrong or missing token }
   /internal/mediamtx/not-ready:
     post:
@@ -587,7 +589,7 @@ paths:
       operationId: mediamtxNotReady
       summary: MediaMTX runOnNotReady hook; marks a channel offline
       description: |
-        For path `live/<channelId>`: sets channels.live=false and live_since=null, sets
+        For path `live/<existing channel uuid>`: sets channels.live=false and live_since=null, sets
         live_sessions.ended_at=now() on the open session, and enqueues a `finalize_recording`
         job with payload `{live_session_id}`. Wrong or missing token is 404.
         A `path` that is not `live/<existing channel uuid>` is a 204 no-op (nothing changed).
@@ -601,7 +603,7 @@ paths:
           application/x-www-form-urlencoded:
             schema: { $ref: '#/components/schemas/MediaMtxPathForm' }
       responses:
-        '204': { description: Recorded }
+        '204': { description: 'No content (recorded, or ignored as a no-op)' }
         '404': { description: Wrong or missing token }
   /healthz:
     get:
@@ -859,7 +861,7 @@ components:
         viewers:
           type: integer
           minimum: 0
-          description: Distinct viewer heartbeats in the last 30 seconds; 0 when offline
+          description: 'Read-only: distinct viewer heartbeats in the last 30 seconds, forced to 0 when the channel is offline (applies to GET, me/channels and create; the heartbeat response is computed differently)'
         created_at: { type: string, format: date-time }
         playback:
           type: object
