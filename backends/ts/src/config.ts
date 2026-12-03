@@ -1,0 +1,44 @@
+export interface Config {
+  port: number;
+  databaseUrl: string;
+  s3: {
+    endpoint: string;
+    publicUrl: string;
+    uploadsBucket: string;
+    mediaBucket: string;
+    accessKey: string;
+    secretKey: string;
+    region: string;
+  };
+  internalToken: string;
+  allowedOrigins: string[];
+  mediamtxHlsUrl: string;
+  recordingsDir: string;
+  cookieSecure: boolean;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv): Config {
+  const databaseUrl = env.DATABASE_URL;
+  if (!databaseUrl) throw new Error('DATABASE_URL is required');
+  return {
+    port: Number(env.PORT ?? 8080),
+    databaseUrl,
+    s3: {
+      endpoint: env.S3_ENDPOINT ?? 'http://localhost:9000',
+      publicUrl: env.S3_PUBLIC_URL ?? 'http://localhost:9000',
+      uploadsBucket: env.S3_UPLOADS_BUCKET ?? 'streamlab-uploads',
+      mediaBucket: env.S3_MEDIA_BUCKET ?? 'streamlab-media',
+      accessKey: env.S3_ACCESS_KEY ?? 'streamlab',
+      secretKey: env.S3_SECRET_KEY ?? 'streamlab-secret',
+      region: 'us-east-1',
+    },
+    internalToken: env.INTERNAL_TOKEN ?? '',
+    allowedOrigins: (env.ALLOWED_ORIGINS ?? 'http://localhost:3000')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    mediamtxHlsUrl: env.MEDIAMTX_HLS_URL ?? 'http://localhost:8888',
+    recordingsDir: env.RECORDINGS_DIR ?? '../../.data/recordings',
+    cookieSecure: env.COOKIE_SECURE === 'true',
+  };
+}
