@@ -4,6 +4,7 @@ import type pg from 'pg';
 import { ZodError } from 'zod';
 import type { Config } from './config.js';
 import { ApiError, type ErrorCode } from './errors.js';
+import { authRoutes, registerAuthSupport } from './auth/routes.js';
 import { createMetrics } from './metrics.js';
 
 /** Minimal storage dependency; later tasks extend it with real object-store operations. */
@@ -48,6 +49,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     logger: deps.logger ?? true,
     requestIdHeader: 'x-request-id',
     genReqId: () => randomUUID(),
+    // only trust X-Forwarded-For from a proxy on loopback
+    trustProxy: ['127.0.0.1', '::1'],
   });
   const metrics = createMetrics();
 
@@ -120,7 +123,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return metrics.registry.metrics();
   });
 
-  // feature route plugins (auth, jobs, videos, live) are registered here by later tasks
+  await registerAuthSupport(app);
+
+  // feature route plugins (jobs, videos, live) are registered here by later tasks
+  await app.register(authRoutes);
 
   return app;
 }
