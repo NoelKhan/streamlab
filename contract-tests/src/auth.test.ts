@@ -89,9 +89,11 @@ describe('auth', () => {
     expect(res.body.error.code).toBe('forbidden');
   });
 
-  it.skipIf(!API_LOG)(
+  it.skipIf(!API_LOG && !process.env.CI)(
     'password reset link from the log sets a new password and old sessions stop working',
     async () => {
+      // in CI a missing log must fail loudly instead of silently skipping
+      if (!API_LOG) throw new Error('STREAMLAB_API_LOG must be set when CI is set');
       const first = newClient();
       const { email } = await signup(first);
       const mark = logLineCount();

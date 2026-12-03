@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hit } from '../src/auth/rate-limit.js';
-import { createSession, getSessionUser } from '../src/auth/sessions.js';
+import { createSession, getSessionUser, sha256 } from '../src/auth/sessions.js';
 import { hashPassword, verifyPassword } from '../src/auth/passwords.js';
 import { testApp } from './helpers.js';
 
@@ -229,8 +229,12 @@ describe('auth routes', () => {
   });
 
   it('expired sessions are rejected', async () => {
-    const { res } = await signup();
-    await pool.query("update sessions set expires_at = now() - interval '1 second'");
+    const { email, res } = await signup();
+    await pool.query(
+      `update sessions set expires_at = now() - interval '1 second'
+        where user_id = (select id from users where email = $1)`,
+      [email],
+    );
     const me = await app.inject({
       method: 'GET',
       url: '/api/auth/me',
@@ -239,29 +243,184 @@ describe('auth routes', () => {
     expect(me.statusCode).toBe(401);
   });
 
-  it('password reset: request is always 202, confirm sets the password and kills sessions', async () => {
+  it('password reset request: 202 for known and unknown emails, stores only the token hash', async () => {
     const { email } = await signup();
-
-    const unknown = await app.inject({
-      method: 'POST',
-      url: '/api/auth/password-reset/request',
-      headers: { 'x-forwarded-for': ip() },
-      payload: { email: `${randomUUID()}@example.com` },
-    });
-    expect(unknown.statusCode).toBe(202);
-    const req = await app.inject({
-      method: 'POST',
-      url: '/api/auth/password-reset/request',
-      headers: { 'x-forwarded-for': ip() },
-      payload: { email },
-    });
-    expect(req.statusCode).toBe(202);
-    // no raw token in the db; fabricate one via the same table the way the route does
+    const unknownEmail = `${randomUUID()}@example.com`;
+    const logs: string[] = [];
+    const { app: app2, close: close2 } = await testAppWithLogs(logs);
+    try {
+      for (const e of [unknownEmail, email]) {
+        const res = await app2.inject({
+          method: 'POST',
+          url: '/api/auth/password-reset/request',
+          headers: { 'x-forwarded-for': ip() },
+          payload: { email: e },
+        });
+        expect(res.statusCode).toBe(202);
+      }
+    } finally {
+      await close2();
+    }
+    const unknownRows = await pool.query(
+      'select 1 from password_resets pr join users u on u.id = pr.user_id where u.email=$1',
+      [unknownEmail],
+    );
+    expect(unknownRows.rows).toHaveLength(0);
     const { rows } = await pool.query<{ token_hash: string }>(
       'select token_hash from password_resets pr join users u on u.id = pr.user_id where u.email=$1',
       [email],
     );
     expect(rows).toHaveLength(1);
+    const link = logs
+      .map((l) => JSON.parse(l) as { reset_link?: string })
+      .find((l) => l.reset_link)?.reset_link;
+    const raw = new URL(link!).searchParams.get('token')!;
+    expect(rows[0]!.token_hash).not.toBe(raw);
+    expect(rows[0]!.token_hash).toBe(sha256(raw));
+  });
+
+  it('password reset confirm invalidates other open reset tokens', async () => {
+    const { email } = await signup();
+    const logs: string[] = [];
+    const { app: app2, close: close2 } = await testAppWithLogs(logs);
+    try {
+      for (let i = 0; i < 2; i++) {
+        await app2.inject({
+          method: 'POST',
+          url: '/api/auth/password-reset/request',
+          headers: { 'x-forwarded-for': ip() },
+          payload: { email },
+        });
+      }
+      const tokens = logs
+        .map((l) => JSON.parse(l) as { reset_link?: string })
+        .filter((l) => l.reset_link)
+        .map((l) => new URL(l.reset_link!).searchParams.get('token')!);
+      expect(tokens).toHaveLength(2);
+      const confirm = (token: string) =>
+        app2.inject({
+          method: 'POST',
+          url: '/api/auth/password-reset/confirm',
+          headers: { 'x-forwarded-for': ip() },
+          payload: { token, password: 'brand-new-password' },
+        });
+      expect((await confirm(tokens[0]!)).statusCode).toBe(204);
+      expect((await confirm(tokens[1]!)).statusCode).toBe(400);
+    } finally {
+      await close2();
+    }
+  });
+
+  it('concurrent wrong-password logins cannot exceed the per-account limit', async () => {
+    const { email } = await signup();
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          headers: { 'x-forwarded-for': ip() },
+          payload: { email, password: 'wrong-password-1' },
+        }),
+      ),
+    );
+    const codes = results.map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 401).length).toBeLessThanOrEqual(5);
+    expect(codes.filter((c) => c === 429).length).toBeGreaterThanOrEqual(5);
+    expect(codes.every((c) => c === 401 || c === 429)).toBe(true);
+  });
+
+  it('a successful login does not consume the failed-login budget', async () => {
+    const { email } = await signup();
+    for (let i = 0; i < 8; i++) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { 'x-forwarded-for': ip() },
+        payload: { email, password: PASSWORD },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+  });
+
+  it('rejects passwords over 256 characters', async () => {
+    const long = 'x'.repeat(257);
+    const signupRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/signup',
+      headers: { 'x-forwarded-for': ip() },
+      payload: { email: `${randomUUID()}@example.com`, password: long },
+    });
+    expect(signupRes.statusCode).toBe(400);
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'x-forwarded-for': ip() },
+      payload: { email: `${randomUUID()}@example.com`, password: long },
+    });
+    expect(loginRes.statusCode).toBe(400);
+  });
+
+  it('logout is 204 and clears the cookie even when the session delete fails', async () => {
+    const { res } = await signup();
+    const orig = pool.query.bind(pool);
+    (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+      if (String(args[0]).includes('delete from sessions'))
+        return Promise.reject(new Error('boom'));
+      return (orig as (...a: unknown[]) => unknown)(...args);
+    };
+    try {
+      const out = await app.inject({
+        method: 'POST',
+        url: '/api/auth/logout',
+        headers: { cookie: cookieOf(res) },
+      });
+      expect(out.statusCode).toBe(204);
+      expect(String(out.headers['set-cookie'])).toMatch(/sl_session=;/);
+    } finally {
+      (pool as unknown as { query: unknown }).query = orig;
+    }
+  });
+
+  it('requireOwner: owner passes, another user gets 404, admin passes', async () => {
+    const { buildApp } = await import('../src/app.js');
+    const { loadConfig } = await import('../src/config.js');
+    const { TEST_DATABASE_URL, fakeStorage } = await import('./helpers.js');
+    const app2 = await buildApp({
+      config: loadConfig({ DATABASE_URL: TEST_DATABASE_URL }),
+      pool,
+      storage: fakeStorage,
+      logger: false,
+    });
+    // throwaway route: the "resource" is owned by the id in the path
+    app2.get('/t/owned-by/:ownerId', async (req) => {
+      app2.requireOwner(req, (req.params as { ownerId: string }).ownerId);
+      return { ok: true };
+    });
+    await app2.ready();
+    try {
+      const owner = await signup();
+      const other = await signup();
+      const admin = await signup();
+      const { rows } = await pool.query<{ id: string }>('select id from users where email=$1', [
+        owner.email,
+      ]);
+      const ownerId = rows[0]!.id;
+      await pool.query("update users set role='admin' where email=$1", [admin.email]);
+      const get = (cookie?: string) =>
+        app2.inject({
+          method: 'GET',
+          url: `/t/owned-by/${ownerId}`,
+          ...(cookie ? { headers: { cookie } } : {}),
+        });
+      expect((await get()).statusCode).toBe(401);
+      expect((await get(cookieOf(owner.res))).statusCode).toBe(200);
+      const denied = await get(cookieOf(other.res));
+      expect(denied.statusCode).toBe(404);
+      expect(denied.json().error.code).toBe('not_found');
+      expect((await get(cookieOf(admin.res))).statusCode).toBe(200);
+    } finally {
+      await app2.close();
+    }
   });
 
   it('password reset confirm: valid token works once, bad token is 400', async () => {
@@ -347,7 +506,6 @@ describe('auth routes', () => {
   });
 
   it('does not query the db for requests without a cookie', async () => {
-    const before = pool.totalCount;
     let queries = 0;
     const orig = pool.query.bind(pool);
     (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
@@ -361,7 +519,6 @@ describe('auth routes', () => {
       (pool as unknown as { query: unknown }).query = orig;
     }
     expect(queries).toBe(0);
-    expect(before).toBeGreaterThanOrEqual(0);
   });
 });
 

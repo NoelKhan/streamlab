@@ -3,7 +3,7 @@ import fastifyCookie from '@fastify/cookie';
 import { z } from 'zod';
 import { errors } from '../errors.js';
 import { hashPassword, verifyPassword } from './passwords.js';
-import { hit, peek } from './rate-limit.js';
+import { hit, unhit } from './rate-limit.js';
 import {
   SESSION_COOKIE,
   SESSION_TTL_S,
@@ -28,7 +28,7 @@ declare module 'fastify' {
   }
   interface FastifyInstance {
     requireUser(req: FastifyRequest): User;
-    requireRole(req: FastifyRequest, ...roles: Role[]): User;
+    requireRole(...roles: Role[]): (req: FastifyRequest) => Promise<void>;
     requireOwner(req: FastifyRequest, ownerId: string): User;
   }
 }
@@ -51,26 +51,30 @@ export async function registerAuthSupport(app: FastifyInstance): Promise<void> {
     return req.user;
   };
   app.decorate('requireUser', requireUser);
-  app.decorate('requireRole', (req: FastifyRequest, ...roles: Role[]): User => {
+  // preHandler factory: 401 when signed out, 403 when the role does not match
+  app.decorate('requireRole', (...roles: Role[]) => async (req: FastifyRequest): Promise<void> => {
     const user = requireUser(req);
     if (!roles.includes(user.role)) throw errors.forbidden();
-    return user;
   });
-  // admins pass; everyone else must be the owner
+  // called inside handlers once the row is loaded; admins pass. Non-owners get 404, never 403,
+  // so resource existence is not revealed (contract rule R7)
   app.decorate('requireOwner', (req: FastifyRequest, ownerId: string): User => {
     const user = requireUser(req);
-    if (user.role !== 'admin' && user.id !== ownerId) throw errors.forbidden();
+    if (user.role !== 'admin' && user.id !== ownerId) throw errors.notFound();
     return user;
   });
 }
 
 const email = z.string().email();
-const password = z.string().min(10, 'password must be at least 10 characters');
+const password = z
+  .string()
+  .min(10, 'password must be at least 10 characters')
+  .max(256, 'password must be at most 256 characters');
 
 const signupBody = z
   .object({ email, password, role: z.enum(['viewer', 'creator']).default('viewer') })
   .strict();
-const loginBody = z.object({ email, password: z.string() }).strict();
+const loginBody = z.object({ email, password: z.string().max(256) }).strict();
 const resetRequestBody = z.object({ email }).strict();
 const resetConfirmBody = z.object({ token: z.string(), password }).strict();
 
@@ -119,7 +123,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/login', limited, async (req, reply) => {
     const body = loginBody.parse(req.body);
     const failKey = `login-fail:${body.email.toLowerCase()}`;
-    if ((await peek(pool, failKey)) >= LOGIN_FAIL_LIMIT) throw errors.rateLimited();
+    // reserve an attempt atomically before the slow verify, so concurrent guesses cannot all
+    // slip under the limit; a successful login gives the slot back
+    if (!(await hit(pool, failKey, LOGIN_FAIL_LIMIT))) throw errors.rateLimited();
 
     const { rows } = await pool.query<User & { password_hash: string }>(
       `select ${USER_COLUMNS}, password_hash from users where email = $1`,
@@ -130,10 +136,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       found?.password_hash ?? (await DUMMY_HASH_PROMISE),
       body.password,
     );
-    if (!found || !ok) {
-      await hit(pool, failKey, LOGIN_FAIL_LIMIT);
-      throw errors.unauthorized('invalid email or password');
-    }
+    if (!found || !ok) throw errors.unauthorized('invalid email or password');
+    await unhit(pool, failKey);
     const user: User = {
       id: found.id,
       email: found.email,
@@ -146,7 +150,13 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/auth/logout', async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
-    if (token) await deleteSession(pool, token);
+    if (token) {
+      try {
+        await deleteSession(pool, token);
+      } catch (err) {
+        req.log.error({ err }, 'failed to delete session on logout');
+      }
+    }
     reply.clearCookie(SESSION_COOKIE, {
       httpOnly: true,
       sameSite: 'lax',
@@ -200,6 +210,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
       await client.query('update users set password_hash = $1 where id = $2', [newHash, userId]);
       await client.query('delete from sessions where user_id = $1', [userId]);
+      await client.query(
+        'update password_resets set used_at = now() where user_id = $1 and used_at is null',
+        [userId],
+      );
       await client.query('commit');
     } catch (err) {
       await client.query('rollback').catch(() => undefined);
@@ -212,8 +226,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   // placeholder: the real video routes arrive in a later task. It exists so the role guard
   // (viewer 403) is exercisable end to end now.
-  app.post('/api/videos', async (req) => {
-    app.requireRole(req, 'creator', 'admin');
+  app.post('/api/videos', { preHandler: app.requireRole('creator', 'admin') }, async () => {
     throw errors.notFound('video creation is not implemented yet');
   });
 }

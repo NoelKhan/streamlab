@@ -23,15 +23,15 @@ export async function hit(
   return (rows[0]?.count ?? 1) <= limit;
 }
 
-/** Current count in the active window, without counting a hit. */
-export async function peek(
+/** Gives back one hit in the active window (floor of zero). */
+export async function unhit(
   pool: pg.Pool,
   key: string,
   windowSec: number = WINDOW_S,
-): Promise<number> {
-  const { rows } = await pool.query<{ count: number }>(
-    `select count from rate_limits where key = $1 and window_start = ${WINDOW_START}`,
+): Promise<void> {
+  await pool.query(
+    `update rate_limits set count = greatest(count - 1, 0)
+      where key = $1 and window_start = ${WINDOW_START}`,
     [key, windowSec],
   );
-  return rows[0]?.count ?? 0;
 }
