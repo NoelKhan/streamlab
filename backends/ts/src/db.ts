@@ -4,8 +4,18 @@ import pg from 'pg';
 
 const MIGRATION_LOCK = 7310;
 
-export function createPool(url: string): pg.Pool {
-  return new pg.Pool({ connectionString: url });
+export function createPool(
+  url: string,
+  log: (msg: string, err: unknown) => void = defaultLog,
+): pg.Pool {
+  const pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 2000 });
+  // an idle client dropped by postgres emits 'error'; unhandled, it would crash the process
+  pool.on('error', (err) => log('idle postgres client error', err));
+  return pool;
+}
+
+function defaultLog(msg: string, err: unknown): void {
+  console.error(msg, err);
 }
 
 /** Applies numbered .sql files in order, each in a transaction. Returns the versions applied. */

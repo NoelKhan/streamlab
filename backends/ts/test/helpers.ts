@@ -17,6 +17,9 @@ export const MIGRATIONS_DIR = path.resolve(
 export const fakeStorage: Storage = { ping: async () => true };
 
 export async function resetSchema(pool: pg.Pool): Promise<void> {
+  const { rows } = await pool.query<{ db: string }>('select current_database() as db');
+  const db = rows[0]?.db ?? '';
+  if (!db.endsWith('_test')) throw new Error(`refusing to reset non-test database "${db}"`);
   await pool.query('drop schema public cascade');
   await pool.query('create schema public');
 }

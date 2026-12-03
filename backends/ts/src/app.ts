@@ -28,6 +28,11 @@ declare module 'fastify' {
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+function isApiPath(url: string): boolean {
+  const path = url.split('?')[0] ?? '';
+  return path === '/api' || path.startsWith('/api/');
+}
+
 function codeForStatus(status: number): ErrorCode {
   if (status === 401) return 'unauthorized';
   if (status === 403) return 'forbidden';
@@ -55,7 +60,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const origin = req.headers.origin;
     if (
       !SAFE_METHODS.has(req.method) &&
-      req.url.startsWith('/api') &&
+      isApiPath(req.url) &&
       origin !== undefined &&
       !config.allowedOrigins.includes(origin)
     ) {

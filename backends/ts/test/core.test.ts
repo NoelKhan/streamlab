@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
 import { createPool, migrate } from '../src/db.js';
 import { loadConfig } from '../src/config.js';
-import { MIGRATIONS_DIR, TEST_DATABASE_URL, resetSchema, testApp } from './helpers.js';
+import { MIGRATIONS_DIR, fakeStorage, TEST_DATABASE_URL, resetSchema, testApp } from './helpers.js';
 
 describe('core', () => {
   let ctx: Awaited<ReturnType<typeof testApp>>;
@@ -59,6 +60,14 @@ describe('core', () => {
     expect(res.json().error.code).toBe('forbidden');
   });
 
+  it('origin check matches the /api segment only', async () => {
+    const foreign = { origin: 'http://evil.example' };
+    const a = await ctx.app.inject({ method: 'POST', url: '/api?x=1', headers: foreign });
+    expect(a.statusCode).toBe(403);
+    const b = await ctx.app.inject({ method: 'POST', url: '/apix', headers: foreign });
+    expect(b.statusCode).toBe(404);
+  });
+
   it('POST from an allowed Origin passes the origin check', async () => {
     const res = await ctx.app.inject({
       method: 'POST',
@@ -80,6 +89,42 @@ describe('readyz with a closed pool', () => {
   });
 });
 
+describe('db resilience', () => {
+  it('readyz returns 503 within 3s when postgres is unreachable', async () => {
+    const { close } = await testApp();
+    const dead = createPool('postgresql://streamlab:streamlab@127.0.0.1:1/none');
+    const app2 = await buildApp({
+      config: loadConfig({ DATABASE_URL: 'postgresql://x' }),
+      pool: dead,
+      storage: fakeStorage,
+      logger: false,
+    });
+    const started = Date.now();
+    const res = await app2.inject({ method: 'GET', url: '/readyz' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().db).toBe(false);
+    expect(Date.now() - started).toBeLessThan(3000);
+    await app2.close();
+    await dead.end();
+    await close();
+  });
+
+  it('createPool registers an error handler on the pool', () => {
+    const logged: string[] = [];
+    const pool = createPool(TEST_DATABASE_URL, (msg) => logged.push(msg));
+    expect(pool.listenerCount('error')).toBeGreaterThan(0);
+    pool.emit('error', new Error('boom'));
+    expect(logged).toHaveLength(1);
+    return pool.end();
+  });
+
+  it('resetSchema refuses a non-test database', async () => {
+    const pool = createPool(TEST_DATABASE_URL.replace(/streamlab_test$/, 'streamlab'));
+    await expect(resetSchema(pool)).rejects.toThrow(/refusing/);
+    await pool.end();
+  });
+});
+
 describe('migrate', () => {
   it('migrate twice applies 0001 once', async () => {
     const pool = createPool(TEST_DATABASE_URL);
@@ -98,6 +143,9 @@ describe('migrate', () => {
 describe('loadConfig', () => {
   it('throws without DATABASE_URL', () => {
     expect(() => loadConfig({})).toThrow(/DATABASE_URL/);
+  });
+  it('defaults internalToken to the compose default', () => {
+    expect(loadConfig({ DATABASE_URL: 'postgresql://x' }).internalToken).toBe('dev-internal-token');
   });
   it('applies defaults', () => {
     const c = loadConfig({ DATABASE_URL: 'postgresql://x' });

@@ -32,7 +32,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       secretKey: env.S3_SECRET_KEY ?? 'streamlab-secret',
       region: 'us-east-1',
     },
-    internalToken: env.INTERNAL_TOKEN ?? '',
+    internalToken: env.INTERNAL_TOKEN ?? 'dev-internal-token',
     allowedOrigins: (env.ALLOWED_ORIGINS ?? 'http://localhost:3000')
       .split(',')
       .map((s) => s.trim())
