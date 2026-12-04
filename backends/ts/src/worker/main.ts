@@ -1,18 +1,20 @@
 import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
+import { createStorage } from '../storage.js';
 import { runHousekeeping } from './housekeeping.js';
+import { defaultTmpRoot, handleTranscode } from './transcode.js';
 import { createWorkerMetrics, runWorker, startMetricsServer, type Handlers } from './runner.js';
 
 const HOUSEKEEPING_MS = 60_000;
-
-// TODO(Task 7): register the transcode handler.
-// TODO(Task 8): register the finalize_recording handler.
-const handlers: Handlers = {};
 
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
   // the API process applies migrations; the worker only uses the schema
   const pool = createPool(config.databaseUrl);
+  const storage = createStorage(config);
+  const deps = { pool, storage, tmpRoot: defaultTmpRoot() };
+  // TODO(Task 8): register the finalize_recording handler.
+  const handlers: Handlers = { transcode: (job) => handleTranscode(job, deps) };
   const metrics = createWorkerMetrics();
   const metricsServer = await startMetricsServer(metrics.registry, config.workerMetricsPort);
 

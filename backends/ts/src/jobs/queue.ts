@@ -108,7 +108,8 @@ export async function complete(pool: Queryable, job: ClaimedJob): Promise<boolea
  * once it has used MAX_ATTEMPTS. False when the lease was lost to a newer attempt.
  */
 export async function fail(pool: Queryable, job: ClaimedJob, err: Error): Promise<boolean> {
-  const message = (err.message || String(err)).slice(0, MAX_ERROR_LENGTH);
+  // Postgres text cannot hold NUL bytes, which ffmpeg stderr can contain
+  const message = (err.message || String(err)).replaceAll('\0', '').slice(0, MAX_ERROR_LENGTH);
   const res = await pool.query(
     `update jobs set
             status = case when attempts >= $3 then 'failed' else 'queued' end,
