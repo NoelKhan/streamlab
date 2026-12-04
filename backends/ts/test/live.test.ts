@@ -615,3 +615,21 @@ describe('finalize', () => {
     ).toBe(0);
   });
 });
+
+describe('GET /api/live rate limit', () => {
+  it('allows 120 requests a minute per IP, then 429 with the standard body; other IPs are unaffected', async () => {
+    const remoteAddress = '203.0.113.77';
+    const get = (addr: string) =>
+      app.inject({ method: 'GET', url: '/api/live', remoteAddress: addr });
+    const codes: number[] = [];
+    for (let i = 0; i < 121; i++) codes.push((await get(remoteAddress)).statusCode);
+    expect(codes.slice(0, 120).every((c) => c === 200)).toBe(true);
+    expect(codes[120]).toBe(429);
+    const limited = await get(remoteAddress);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json()).toEqual({
+      error: { code: 'rate_limited', message: expect.any(String) },
+    });
+    expect((await get('203.0.113.78')).statusCode).toBe(200);
+  });
+});

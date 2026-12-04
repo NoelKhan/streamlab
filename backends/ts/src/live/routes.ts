@@ -18,6 +18,8 @@ import {
 
 const HEARTBEAT_IP_LIMIT = 300;
 const HEARTBEAT_WINDOW_S = 60;
+const LIVE_LIST_IP_LIMIT = 120;
+const LIVE_LIST_WINDOW_S = 60;
 
 const noNul = (v: string): boolean => !v.includes('\0');
 const createBody = z
@@ -69,7 +71,12 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     return (await listChannels(pool, user.id)).map(channelJson);
   });
 
-  app.get('/api/live', async () => listLiveChannels(pool));
+  app.get('/api/live', async (req) => {
+    if (!(await hit(pool, `live-ip:${req.ip}`, LIVE_LIST_IP_LIMIT, LIVE_LIST_WINDOW_S))) {
+      throw errors.rateLimited();
+    }
+    return listLiveChannels(pool);
+  });
 
   app.get('/api/channels/:id', async (req) => {
     const { id } = req.params as { id: string };
