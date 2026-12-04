@@ -413,6 +413,15 @@ describe('transcodeVideo', () => {
     expect(h.uploaded.size).toBe(0);
   });
 
+  it('refuses the source of a deleted video and removes the orphaned object', async () => {
+    const id = randomUUID();
+    const h = harness(clips.get('av')!);
+    h.storage.objects.set(`uploads/${sourceKey(id)}`, 1000);
+    await transcodeVideo(id, h.deps);
+    expect(h.storage.objects.has(`uploads/${sourceKey(id)}`)).toBe(false);
+    expect(h.uploaded.size).toBe(0);
+  });
+
   it('rerunning replaces earlier outputs', async () => {
     const id = await newVideo();
     const h = harness(clips.get('av')!);

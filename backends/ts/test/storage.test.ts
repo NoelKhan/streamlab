@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { createStorage, mediaPrefix, sourceKey, type Storage } from '../src/storage.js';
+import {
+  createStorage,
+  mediaPrefix,
+  sourceKey,
+  UPLOAD_URL_TTL_S,
+  type Storage,
+} from '../src/storage.js';
 
 // talks to the SeaweedFS from `make services-up`; skipped when it is not running
 const config = loadConfig({ DATABASE_URL: 'postgresql://unused' });
@@ -29,6 +35,7 @@ describe('object storage (live)', () => {
     expect(await storage.head('uploads', key)).toBeNull();
     const put = await storage.presignPut('uploads', key, 100);
     expect(put.url).toContain(`${config.s3.publicUrl}/${config.s3.uploadsBucket}/${key}`);
+    expect(new URL(put.url).searchParams.get('X-Amz-Expires')).toBe(String(UPLOAD_URL_TTL_S));
     const wrong = await fetch(put.url, { method: 'PUT', body: new Uint8Array(200) });
     expect(wrong.ok).toBe(false);
     expect(await storage.head('uploads', key)).toBeNull();

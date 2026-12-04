@@ -79,7 +79,11 @@ export async function transcodeVideo(videoId: string, deps: TranscodeDeps): Prom
       where id = $1`,
     [videoId],
   );
-  if (started.rowCount !== 1) return;
+  if (started.rowCount !== 1) {
+    // the video was deleted: drop a source that was uploaded through a still-valid presigned PUT
+    await storage.deletePrefix('uploads', `${videoId}/`);
+    return;
+  }
 
   await mkdir(deps.tmpRoot, { recursive: true });
   const work = await mkdtemp(path.join(deps.tmpRoot, `transcode-${videoId}-`));

@@ -198,6 +198,22 @@ describe('upload-complete', () => {
     ).toBe(1);
   });
 
+  it('a deleted video cannot be completed, even with its source object re-uploaded', async () => {
+    const creator = await account();
+    const { video } = await createVideo(creator);
+    storage.objects.set(`uploads/${video.id}/source`, 1000);
+    expect((await call('DELETE', `/api/videos/${video.id}`, creator)).statusCode).toBe(204);
+    // delete removed the uploaded source object
+    expect(storage.objects.has(`uploads/${video.id}/source`)).toBe(false);
+    // a still-valid presigned PUT writes it again
+    storage.objects.set(`uploads/${video.id}/source`, 1000);
+    const res = await call('POST', `/api/videos/${video.id}/upload-complete`, creator);
+    expect(res.statusCode).toBe(404);
+    expect(
+      (await pool.query(`select 1 from jobs where payload->>'video_id' = $1`, [video.id])).rowCount,
+    ).toBe(0);
+  });
+
   it('concurrent completes queue exactly one job', async () => {
     const creator = await account();
     const { video } = await createVideo(creator);

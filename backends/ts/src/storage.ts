@@ -40,7 +40,13 @@ export interface Storage {
   publicUrl(key: string): string;
 }
 
-export const UPLOAD_URL_TTL_S = 3600;
+/**
+ * Lifetime of a presigned upload PUT. S3 checks the signature when the request starts, so a
+ * running upload is not cut off at expiry; 15 min is ample to start one (a 2 GB file at
+ * 10 Mbps takes about 27 min to send) and keeps a leaked or stale URL from outliving the
+ * upload by much.
+ */
+export const UPLOAD_URL_TTL_S = 900;
 
 export function sourceKey(videoId: string): string {
   return `${videoId}/source`;
