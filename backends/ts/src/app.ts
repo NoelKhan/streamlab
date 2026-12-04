@@ -5,6 +5,8 @@ import { ZodError } from 'zod';
 import type { Config } from './config.js';
 import { ApiError, type ErrorCode } from './errors.js';
 import { authRoutes, registerAuthSupport } from './auth/routes.js';
+import { internalRoutes } from './live/hooks.js';
+import { channelRoutes } from './live/routes.js';
 import { createMetrics } from './metrics.js';
 import type { Storage } from './storage.js';
 import { videoRoutes } from './videos/routes.js';
@@ -122,9 +124,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await registerAuthSupport(app);
 
-  // feature route plugins (live) are registered here by later tasks
   await app.register(authRoutes);
   await app.register(videoRoutes);
+  await app.register(channelRoutes);
+  await app.register(internalRoutes);
 
   return app;
 }

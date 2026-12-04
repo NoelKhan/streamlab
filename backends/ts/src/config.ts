@@ -13,6 +13,7 @@ export interface Config {
   internalToken: string;
   allowedOrigins: string[];
   mediamtxHlsUrl: string;
+  rtmpIngestUrl: string;
   recordingsDir: string;
   cookieSecure: boolean;
   workerMetricsPort: number;
@@ -39,6 +40,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       .map((s) => s.trim())
       .filter(Boolean),
     mediamtxHlsUrl: env.MEDIAMTX_HLS_URL ?? 'http://localhost:8888',
+    rtmpIngestUrl: env.RTMP_INGEST_URL ?? 'rtmp://localhost:1935/live',
     recordingsDir: env.RECORDINGS_DIR ?? '../../.data/recordings',
     cookieSecure: env.COOKIE_SECURE === 'true',
     workerMetricsPort: Number(env.WORKER_METRICS_PORT ?? 9464),

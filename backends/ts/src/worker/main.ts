@@ -2,6 +2,8 @@ import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
 import { createStorage } from '../storage.js';
 import { runHousekeeping } from './housekeeping.js';
+import path from 'node:path';
+import { handleFinalize } from './finalize.js';
 import { defaultTmpRoot, handleTranscode } from './transcode.js';
 import { createWorkerMetrics, runWorker, startMetricsServer, type Handlers } from './runner.js';
 
@@ -13,8 +15,11 @@ async function main(): Promise<void> {
   const pool = createPool(config.databaseUrl);
   const storage = createStorage(config);
   const deps = { pool, storage, tmpRoot: defaultTmpRoot() };
-  // TODO(Task 8): register the finalize_recording handler.
-  const handlers: Handlers = { transcode: (job) => handleTranscode(job, deps) };
+  const finalizeDeps = { ...deps, recordingsDir: path.resolve(config.recordingsDir) };
+  const handlers: Handlers = {
+    transcode: (job) => handleTranscode(job, deps),
+    finalize_recording: (job) => handleFinalize(job, finalizeDeps),
+  };
   const metrics = createWorkerMetrics();
   const metricsServer = await startMetricsServer(metrics.registry, config.workerMetricsPort);
 
