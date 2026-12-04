@@ -6,11 +6,8 @@ import type { Config } from './config.js';
 import { ApiError, type ErrorCode } from './errors.js';
 import { authRoutes, registerAuthSupport } from './auth/routes.js';
 import { createMetrics } from './metrics.js';
-
-/** Minimal storage dependency; later tasks extend it with real object-store operations. */
-export interface Storage {
-  ping(): Promise<boolean>;
-}
+import type { Storage } from './storage.js';
+import { videoRoutes } from './videos/routes.js';
 
 export interface AppDeps {
   config: Config;
@@ -125,8 +122,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   await registerAuthSupport(app);
 
-  // feature route plugins (jobs, videos, live) are registered here by later tasks
+  // feature route plugins (live) are registered here by later tasks
   await app.register(authRoutes);
+  await app.register(videoRoutes);
 
   return app;
 }

@@ -12,3 +12,5 @@ STREAMLAB_API=http://localhost:8080 STREAMLAB_API_LOG=/path/to/api.log npm test
 ```
 
 `STREAMLAB_API` defaults to `http://localhost:8080`. Without `STREAMLAB_API_LOG` the reset test is skipped.
+
+`STREAMLAB_DB_URL` (the backend's database) is optional: a few video tests mark videos `ready` by SQL, because the transcoder does not exist yet. They are skipped without it, and fail when `CI` is set.

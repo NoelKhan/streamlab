@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import pg from 'pg';
 
 export const BASE_URL = (process.env.STREAMLAB_API ?? 'http://localhost:8080').replace(/\/$/, '');
 
@@ -109,4 +110,25 @@ export function findResetLink(since: number): string | undefined {
 
 export function logLineCount(): number {
   return API_LOG ? readFileSync(API_LOG, 'utf8').split('\n').length : 0;
+}
+
+/**
+ * Optional database access for tests that need state the HTTP API cannot produce yet (a `ready`
+ * video, before the transcoder exists). Set STREAMLAB_DB_URL to the backend's database; those
+ * tests are skipped without it, except in CI where a missing value fails loudly.
+ */
+export const DB_URL = process.env.STREAMLAB_DB_URL;
+
+export async function sql<T extends pg.QueryResultRow = pg.QueryResultRow>(
+  text: string,
+  params: unknown[] = [],
+): Promise<T[]> {
+  if (!DB_URL) throw new Error('STREAMLAB_DB_URL must be set for this test');
+  const client = new pg.Client({ connectionString: DB_URL });
+  await client.connect();
+  try {
+    return (await client.query<T>(text, params)).rows;
+  } finally {
+    await client.end();
+  }
 }

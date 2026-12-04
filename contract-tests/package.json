@@ -14,10 +14,14 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
     "eslint": "^9.39.5",
     "prettier": "^3.10.2",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

@@ -1,20 +1,19 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildApp, type Storage } from './app.js';
+import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createPool, migrate } from './db.js';
+import { createStorage } from './storage.js';
 
 const migrationsDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../../db/migrations',
 );
 
-// placeholder until the real object storage lands
-const storage: Storage = { ping: async () => true };
-
 async function main(): Promise<void> {
   const config = loadConfig(process.env);
   const pool = createPool(config.databaseUrl);
+  const storage = createStorage(config);
   await migrate(pool, migrationsDir);
   const app = await buildApp({ config, pool, storage });
 

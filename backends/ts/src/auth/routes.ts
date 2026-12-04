@@ -223,10 +223,4 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
     return reply.status(204).send();
   });
-
-  // placeholder: the real video routes arrive in a later task. It exists so the role guard
-  // (viewer 403) is exercisable end to end now.
-  app.post('/api/videos', { preHandler: app.requireRole('creator', 'admin') }, async () => {
-    throw errors.notFound('video creation is not implemented yet');
-  });
 }
