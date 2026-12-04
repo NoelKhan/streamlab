@@ -125,6 +125,44 @@ describe('probe', () => {
   });
 });
 
+describe('ffmpeg timeout', () => {
+  it('scales the limit with the duration, with a 120 s floor', async () => {
+    const { ffmpegTimeoutMs } = await import('../src/worker/ffmpeg.js');
+    expect(ffmpegTimeoutMs()).toBe(120_000);
+    expect(ffmpegTimeoutMs(5)).toBe(120_000);
+    expect(ffmpegTimeoutMs(60)).toBe(600_000);
+  });
+
+  it('kills a hung ffmpeg with a plain (retryable) error', async () => {
+    const started = Date.now();
+    const err = await runFfmpeg(
+      [
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=s=1280x720:r=60',
+        '-t',
+        '100000',
+        '-f',
+        'null',
+        '-',
+      ],
+      undefined,
+      undefined,
+      400,
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(MediaError);
+    expect((err as Error).message).toMatch(/timed out/);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
 describe('runFfmpeg', () => {
   it('reports progress as a fraction', async () => {
     const out = path.join(SCRATCH, 'progress');

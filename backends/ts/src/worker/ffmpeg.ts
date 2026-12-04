@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 
 /** The input is not usable media; retrying cannot help. */
 export class MediaError extends Error {
@@ -36,9 +37,33 @@ interface Run {
   stderr: string;
 }
 
-function run(cmd: string, args: string[], onStdout?: (chunk: string) => void): Promise<Run> {
+const PROBE_TIMEOUT_MS = 30_000;
+const MIN_FFMPEG_TIMEOUT_MS = 120_000;
+const TIMEOUT_DURATION_FACTOR = 10;
+
+/** Wall-clock limit for an ffmpeg run: max(120 s, 10x the media duration). */
+export function ffmpegTimeoutMs(durationS?: number): number {
+  const scaled = durationS && durationS > 0 ? durationS * 1000 * TIMEOUT_DURATION_FACTOR : 0;
+  return Math.max(MIN_FFMPEG_TIMEOUT_MS, scaled);
+}
+
+/**
+ * Spawns a process. After `timeoutMs` it is killed with SIGKILL and the promise rejects with a
+ * plain Error (not a MediaError), so the job's retry policy applies.
+ */
+function run(
+  cmd: string,
+  args: string[],
+  timeoutMs: number,
+  onStdout?: (chunk: string) => void,
+): Promise<Run> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, timeoutMs);
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (c: string) => {
@@ -48,8 +73,18 @@ function run(cmd: string, args: string[], onStdout?: (chunk: string) => void): P
     child.stderr.setEncoding('utf8').on('data', (c: string) => {
       stderr = (stderr + c).slice(-8192);
     });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error(`${path.basename(cmd)} timed out after ${Math.round(timeoutMs / 1000)}s`));
+      } else {
+        resolve({ code, stdout, stderr });
+      }
+    });
   });
 }
 
@@ -62,16 +97,12 @@ interface ProbeStream {
   disposition?: { attached_pic?: number };
 }
 
-export async function probe(path: string): Promise<ProbeResult> {
-  const res = await run(FFPROBE, [
-    '-v',
-    'error',
-    '-print_format',
-    'json',
-    '-show_format',
-    '-show_streams',
-    path,
-  ]);
+export async function probe(file: string): Promise<ProbeResult> {
+  const res = await run(
+    FFPROBE,
+    ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file],
+    PROBE_TIMEOUT_MS,
+  );
   if (res.code !== 0) {
     throw new MediaError(`unreadable media: ${cleanText(res.stderr).trim().slice(-300)}`);
   }
@@ -193,12 +224,14 @@ export function buildHlsArgs(
 
 /**
  * Runs ffmpeg. `onProgress` gets the fraction done (0..1) from `-progress` output, which needs
- * `durationS`. Rejects with the stderr tail on a non-zero exit.
+ * `durationS`. Rejects with the stderr tail on a non-zero exit, and after `timeoutMs` (default
+ * from `durationS`, see ffmpegTimeoutMs) once the process has been killed.
  */
 export async function runFfmpeg(
   args: string[],
   onProgress?: (fraction: number) => void,
   durationS?: number,
+  timeoutMs: number = ffmpegTimeoutMs(durationS),
 ): Promise<void> {
   let pending = '';
   const onStdout = (chunk: string): void => {
@@ -212,7 +245,7 @@ export async function runFfmpeg(
       }
     }
   };
-  const res = await run(FFMPEG, args, onStdout);
+  const res = await run(FFMPEG, args, timeoutMs, onStdout);
   if (res.code !== 0) {
     const tail = cleanText(res.stderr).trim().slice(-STDERR_TAIL);
     throw new Error(`ffmpeg exited with code ${res.code}: ${tail}`);

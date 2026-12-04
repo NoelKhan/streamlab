@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Job } from '../jobs/queue.js';
+import { MAX_ATTEMPTS, MAX_ERROR_LENGTH, type Job } from '../jobs/queue.js';
 import { sourceKey } from '../storage.js';
 import { runFfmpeg } from './ffmpeg.js';
 import { transcodeVideo, type TranscodeDeps } from './transcode.js';
@@ -78,12 +78,21 @@ function concatListEntry(file: string): string {
   return `file '${file.replaceAll("'", "'\\''")}'`;
 }
 
-async function concatToMp4(files: string[], out: string, listPath: string): Promise<void> {
+async function concatToMp4(
+  files: string[],
+  out: string,
+  listPath: string,
+  durationS: number,
+): Promise<void> {
   await writeFile(listPath, files.map(concatListEntry).join('\n') + '\n');
-  await runFfmpeg([
-    ...['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listPath],
-    ...['-c', 'copy', '-movflags', '+faststart', out],
-  ]);
+  await runFfmpeg(
+    [
+      ...['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listPath],
+      ...['-c', 'copy', '-movflags', '+faststart', out],
+    ],
+    undefined,
+    durationS,
+  );
 }
 
 async function markFinalized(pool: FinalizeDeps['pool'], sessionId: string): Promise<void> {
@@ -96,6 +105,31 @@ async function markFinalized(pool: FinalizeDeps['pool'], sessionId: string): Pro
  * Safe to re-run: an existing video is reused, and a ready one is never transcoded again.
  */
 export async function handleFinalize(job: Job, deps: FinalizeDeps): Promise<void> {
+  try {
+    await finalizeSession(job, deps);
+  } catch (err) {
+    // the last attempt failed: the recording's video must not stay in a working state
+    if (job.attempts >= MAX_ATTEMPTS && typeof job.payload.live_session_id === 'string') {
+      await failVideoOfSession(deps.pool, job.payload.live_session_id, err).catch(() => undefined);
+    }
+    throw err;
+  }
+}
+
+async function failVideoOfSession(
+  pool: FinalizeDeps['pool'],
+  sessionId: string,
+  err: unknown,
+): Promise<void> {
+  const message = err instanceof Error ? err.message : String(err);
+  await pool.query(
+    `update videos set status = 'failed', error = $2, updated_at = now()
+      where live_session_id = $1 and status in ('draft', 'uploaded', 'processing')`,
+    [sessionId, message.replaceAll('\0', '').slice(0, MAX_ERROR_LENGTH)],
+  );
+}
+
+async function finalizeSession(job: Job, deps: FinalizeDeps): Promise<void> {
   const sessionId = job.payload.live_session_id;
   if (typeof sessionId !== 'string') throw new Error('finalize job has no live_session_id');
   const { pool, storage } = deps;
@@ -144,7 +178,8 @@ export async function handleFinalize(job: Job, deps: FinalizeDeps): Promise<void
     const work = await mkdtemp(path.join(deps.tmpRoot, `finalize-${session.id}-`));
     try {
       const out = path.join(work, 'recording.mp4');
-      await concatToMp4(files, out, path.join(work, 'list.txt'));
+      const sessionS = (session.ended_at.getTime() - session.started_at.getTime()) / 1000;
+      await concatToMp4(files, out, path.join(work, 'list.txt'), sessionS);
       const id = video?.id ?? randomUUID();
       if (!video) {
         await pool.query(

@@ -16,6 +16,8 @@ export interface Config {
   rtmpIngestUrl: string;
   recordingsDir: string;
   cookieSecure: boolean;
+  /** Proxies whose X-Forwarded-For is trusted (IPs or CIDRs); default loopback only. */
+  trustProxy: string[];
   workerMetricsPort: number;
   /** Interface the worker's metrics server binds to; 0.0.0.0 inside a container so Prometheus can scrape it. */
   workerMetricsHost: string;
@@ -45,6 +47,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     rtmpIngestUrl: env.RTMP_INGEST_URL ?? 'rtmp://localhost:1935/live',
     recordingsDir: env.RECORDINGS_DIR ?? '../../.data/recordings',
     cookieSecure: env.COOKIE_SECURE === 'true',
+    trustProxy: (env.TRUST_PROXY ?? '127.0.0.1,::1')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
     workerMetricsPort: Number(env.WORKER_METRICS_PORT ?? 9464),
     workerMetricsHost: env.WORKER_METRICS_HOST ?? '127.0.0.1',
   };

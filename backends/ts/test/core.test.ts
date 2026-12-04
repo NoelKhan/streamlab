@@ -159,6 +159,14 @@ describe('loadConfig', () => {
     expect(c.allowedOrigins).toEqual(['http://localhost:3000']);
     expect(c.cookieSecure).toBe(false);
     expect(c.workerMetricsHost).toBe('127.0.0.1');
+    expect(c.trustProxy).toEqual(['127.0.0.1', '::1']);
+  });
+  it('reads TRUST_PROXY as a comma-separated list', () => {
+    const c = loadConfig({
+      DATABASE_URL: 'postgresql://x',
+      TRUST_PROXY: '172.16.0.0/12, 10.0.0.0/8',
+    });
+    expect(c.trustProxy).toEqual(['172.16.0.0/12', '10.0.0.0/8']);
   });
   it('lets the worker metrics host be set for containers', () => {
     const c = loadConfig({ DATABASE_URL: 'postgresql://x', WORKER_METRICS_HOST: '0.0.0.0' });

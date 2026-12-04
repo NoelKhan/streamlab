@@ -1,4 +1,6 @@
 # Local infrastructure for streamlab. Image tags are pinned on purpose.
+# Every published port binds 127.0.0.1: the default credentials and internal token must not
+# face the LAN. To stream from another machine, change the binding of 1935 yourself.
 name: ${COMPOSE_PROJECT_NAME:-streamlab}
 
 services:
@@ -9,7 +11,7 @@ services:
       POSTGRES_USER: streamlab
       POSTGRES_PASSWORD: streamlab
     ports:
-      - '5433:5432'
+      - '127.0.0.1:5433:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./initdb.sql:/docker-entrypoint-initdb.d/10-streamlab-test.sql:ro
@@ -32,7 +34,7 @@ services:
       - -s3.port=8333
       - -s3.config=/etc/seaweedfs/s3.json
     ports:
-      - '9000:8333'
+      - '127.0.0.1:9000:8333'
     volumes:
       - seaweeddata:/data
       - ./s3.json:/etc/seaweedfs/s3.json:ro
@@ -73,8 +75,8 @@ services:
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     ports:
-      - '1935:1935'
-      - '8888:8888'
+      - '127.0.0.1:1935:1935'
+      - '127.0.0.1:8888:8888'
       - '127.0.0.1:9997:9997'
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
@@ -98,8 +100,10 @@ services:
       RTMP_INGEST_URL: rtmp://localhost:1935/live
       RECORDINGS_DIR: /recordings
       ALLOWED_ORIGINS: http://localhost:3000
+      # the web container (private Docker range) forwards the client IP in X-Forwarded-For
+      TRUST_PROXY: 127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
     ports:
-      - '8080:8080'
+      - '127.0.0.1:8080:8080'
     healthcheck:
       test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8080/readyz']
       interval: 5s
@@ -130,7 +134,7 @@ services:
       args:
         API_URL: http://api:8080
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000'
 
   # ---- profile `observability`: Prometheus on host 9090, Grafana on host 3001 ----
   # Scrapes api:8080 and worker:9464, so run it alongside the `app` profile.

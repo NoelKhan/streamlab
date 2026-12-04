@@ -136,13 +136,31 @@ export async function extendLease(
   return res.rowCount === 1;
 }
 
-/** Fails running jobs whose lease expired after the last attempt (a crash loop). */
+/**
+ * Fails running jobs whose lease expired after the last attempt (a crash loop), and fails the
+ * video such a job was working on: no handler ran its failure path because the worker died.
+ * Returns the number of jobs reaped.
+ */
 export async function reapExpired(pool: Queryable): Promise<number> {
   const res = await pool.query(
-    `update jobs set status = 'failed', leased_until = null,
-            last_error = 'lease expired after ' || attempts || ' attempts', updated_at = now()
-      where status = 'running' and leased_until < now() and attempts >= $1`,
+    `with reaped as (
+       update jobs set status = 'failed', leased_until = null,
+              last_error = 'lease expired after ' || attempts || ' attempts', updated_at = now()
+        where status = 'running' and leased_until < now() and attempts >= $1
+        returning kind, payload
+     ), failed_videos as (
+       update videos v set status = 'failed',
+              error = 'processing did not finish: the worker stopped ' || $1 || ' times',
+              updated_at = now()
+         from reaped r
+        where ((r.kind = 'transcode' and v.id::text = r.payload->>'video_id')
+            or (r.kind = 'finalize_recording'
+                and v.live_session_id::text = r.payload->>'live_session_id'))
+          and v.status in ('draft', 'uploaded', 'processing')
+       returning v.id
+     )
+     select (select count(*) from reaped)::int as n`,
     [MAX_ATTEMPTS],
   );
-  return res.rowCount ?? 0;
+  return (res.rows[0] as { n: number } | undefined)?.n ?? 0;
 }

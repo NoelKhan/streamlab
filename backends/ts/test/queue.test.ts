@@ -170,6 +170,38 @@ describe('job queue', () => {
     expect(r.last_error).toBe('lease expired after 3 attempts');
   });
 
+  it('a crash loop (lease expired, attempts exhausted) leaves the video failed, not processing', async () => {
+    const owner = await pool.query<{ id: string }>(
+      `insert into users (email, password_hash) values ($1, 'x') returning id`,
+      [`${randomUUID()}@example.com`],
+    );
+    const video = await pool.query<{ id: string }>(
+      `insert into videos (owner_id, title, status, progress) values ($1, 't', 'processing', 40)
+       returning id`,
+      [owner.rows[0]!.id],
+    );
+    const videoId = video.rows[0]!.id;
+    const jobId = await enqueue(pool, 'transcode', { video_id: videoId });
+    // three workers lease the job and die: no handler ever runs a failure path
+    for (let i = 0; i < 3; i++) {
+      await makeRunnable(jobId);
+      const job = await claim(pool, { leaseSec: 600 });
+      expect(job?.id).toBe(jobId);
+      await pool.query(`update jobs set leased_until = now() - interval '1 second' where id = $1`, [
+        jobId,
+      ]);
+    }
+    expect(await claim(pool, { leaseSec: 600 })).toBeNull();
+    expect(await reapExpired(pool)).toBe(1);
+    expect((await row(jobId)).status).toBe('failed');
+    const after = await pool.query<{ status: string; error: string }>(
+      'select status, error from videos where id = $1',
+      [videoId],
+    );
+    expect(after.rows[0]!.status).toBe('failed');
+    expect(after.rows[0]!.error).toMatch(/did not finish/);
+  });
+
   it('enqueue inside a rolled-back transaction leaves no job', async () => {
     const client = await pool.connect();
     try {

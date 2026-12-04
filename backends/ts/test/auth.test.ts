@@ -216,6 +216,30 @@ describe('auth routes', () => {
     expect(real.rows).toHaveLength(1);
   });
 
+  it('with TRUST_PROXY covering the peer, different forwarded IPs get separate buckets', async () => {
+    const trusted = await testApp(undefined, { TRUST_PROXY: '172.16.0.0/12' });
+    try {
+      const [a, b] = [ip(), ip()];
+      for (const addr of [a, b]) {
+        const res = await trusted.app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          remoteAddress: '172.18.0.5',
+          headers: { 'x-forwarded-for': addr },
+          payload: { email: `${randomUUID()}@example.com`, password: 'whatever-whatever' },
+        });
+        expect(res.statusCode).toBe(401);
+      }
+      const keys = await trusted.pool.query<{ key: string; count: number }>(
+        `select key, count from rate_limits where key like 'auth-ip:%' order by key`,
+      );
+      expect(keys.rows.map((r) => r.key).sort()).toEqual([`auth-ip:${a}`, `auth-ip:${b}`].sort());
+      expect(keys.rows.every((r) => r.count === 1)).toBe(true);
+    } finally {
+      await trusted.close();
+    }
+  });
+
   it('logout makes me 401, and is 204 without a session', async () => {
     const { res } = await signup();
     const cookie = cookieOf(res);

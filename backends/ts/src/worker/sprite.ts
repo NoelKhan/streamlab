@@ -32,47 +32,55 @@ export async function makeSprite(input: string, outDir: string, durationS: numbe
   const intervalS = Math.max(5, durationS / 100);
   const count = Math.max(1, Math.ceil(durationS / intervalS));
   const rows = Math.ceil(count / TILES_PER_ROW);
-  await runFfmpeg([
-    '-hide_banner',
-    '-loglevel',
-    'error',
-    '-nostdin',
-    '-y',
-    '-i',
-    input,
-    '-an',
-    '-vf',
+  await runFfmpeg(
     [
-      `fps=1/${intervalS}`,
-      `scale=${TILE_W}:${TILE_H}:force_original_aspect_ratio=decrease`,
-      `pad=${TILE_W}:${TILE_H}:(ow-iw)/2:(oh-ih)/2`,
-      'format=yuvj420p', // mjpeg refuses limited-range yuv
-      `tile=${TILES_PER_ROW}x${rows}`,
-    ].join(','),
-    '-frames:v',
-    '1',
-    '-q:v',
-    '5',
-    `${outDir}/sprite.jpg`,
-  ]);
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-nostdin',
+      '-y',
+      '-i',
+      input,
+      '-an',
+      '-vf',
+      [
+        `fps=1/${intervalS}`,
+        `scale=${TILE_W}:${TILE_H}:force_original_aspect_ratio=decrease`,
+        `pad=${TILE_W}:${TILE_H}:(ow-iw)/2:(oh-ih)/2`,
+        'format=yuvj420p', // mjpeg refuses limited-range yuv
+        `tile=${TILES_PER_ROW}x${rows}`,
+      ].join(','),
+      '-frames:v',
+      '1',
+      '-q:v',
+      '5',
+      `${outDir}/sprite.jpg`,
+    ],
+    undefined,
+    durationS,
+  );
   await writeFile(`${outDir}/thumbnails.vtt`, buildThumbnailsVtt(count, intervalS, durationS));
-  await runFfmpeg([
-    '-hide_banner',
-    '-loglevel',
-    'error',
-    '-nostdin',
-    '-y',
-    '-ss',
-    String(durationS * 0.1),
-    '-i',
-    input,
-    '-an',
-    '-frames:v',
-    '1',
-    '-vf',
-    "scale='min(1280,iw)':-2,format=yuvj420p",
-    '-q:v',
-    '3',
-    `${outDir}/poster.jpg`,
-  ]);
+  await runFfmpeg(
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-nostdin',
+      '-y',
+      '-ss',
+      String(durationS * 0.1),
+      '-i',
+      input,
+      '-an',
+      '-frames:v',
+      '1',
+      '-vf',
+      "scale='min(1280,iw)':-2,format=yuvj420p",
+      '-q:v',
+      '3',
+      `${outDir}/poster.jpg`,
+    ],
+    undefined,
+    durationS,
+  );
 }

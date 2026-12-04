@@ -503,6 +503,30 @@ describe('finalize', () => {
     expect(done.rowCount).toBe(1);
   });
 
+  it('a failing last attempt leaves the recording video failed, not uploaded', async () => {
+    const rec = path.join(SCRATCH, 'lastfail');
+    const t0 = new Date('2026-12-03T11:00:00.000Z');
+    const f = await fixture(rec, t0, new Date(t0.getTime() + 10_000));
+    clip(path.join(f.dir, stamp(t0)), 2);
+    const failing = deps(rec, async () => {
+      throw new Error('disk exploded');
+    });
+    await expect(handleFinalize(job(f.sessionId), failing)).rejects.toThrow('disk exploded');
+    const early = await pool.query<{ status: string }>(
+      'select status from videos where live_session_id = $1',
+      [f.sessionId],
+    );
+    expect(early.rows[0]!.status).toBe('uploaded'); // attempt 1: the retry will pick it up
+    await expect(handleFinalize({ ...job(f.sessionId), attempts: 3 }, failing)).rejects.toThrow(
+      'disk exploded',
+    );
+    const last = await pool.query<{ status: string; error: string }>(
+      'select status, error from videos where live_session_id = $1',
+      [f.sessionId],
+    );
+    expect(last.rows[0]).toMatchObject({ status: 'failed', error: 'disk exploded' });
+  });
+
   it('concats only the files inside the session window, creates and links the video, then deletes them', async () => {
     const rec = path.join(SCRATCH, 'rec1');
     const t0 = new Date('2026-12-03T10:00:00.000Z');

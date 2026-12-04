@@ -75,8 +75,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     logger: loggerOptions(deps.logger),
     requestIdHeader: 'x-request-id',
     genReqId: () => randomUUID(),
-    // only trust X-Forwarded-For from a proxy on loopback
-    trustProxy: ['127.0.0.1', '::1'],
+    // only trust X-Forwarded-For from these proxies (TRUST_PROXY, default loopback)
+    trustProxy: config.trustProxy,
   });
   const metrics = createMetrics();
 

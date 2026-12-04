@@ -51,6 +51,8 @@ To develop without the images, run the backend and web from source with the serv
 
 A wrong or rotated key is refused at once.
 
+Every published port (web, API, Postgres, S3, RTMP, HLS) binds `127.0.0.1` only, so OBS must run on the same Mac. To stream from another machine, change `127.0.0.1:1935:1935` in `infra/compose.yaml` to `1935:1935` yourself, and know that the default stream-key hook token (`dev-internal-token`) then faces your network; set `INTERNAL_TOKEN`.
+
 ## make targets
 
 | Target                               | What it does                                                       |

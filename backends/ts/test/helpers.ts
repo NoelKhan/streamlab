@@ -56,7 +56,10 @@ export async function resetSchema(pool: pg.Pool): Promise<void> {
   await pool.query('create schema public');
 }
 
-export async function testApp(storage: Storage = fakeStorage): Promise<{
+export async function testApp(
+  storage: Storage = fakeStorage,
+  env: NodeJS.ProcessEnv = {},
+): Promise<{
   app: FastifyInstance;
   pool: pg.Pool;
   close: () => Promise<void>;
@@ -64,7 +67,11 @@ export async function testApp(storage: Storage = fakeStorage): Promise<{
   const pool = createPool(TEST_DATABASE_URL);
   await resetSchema(pool);
   await migrate(pool, MIGRATIONS_DIR);
-  const config = loadConfig({ DATABASE_URL: TEST_DATABASE_URL, INTERNAL_TOKEN: 'test-internal' });
+  const config = loadConfig({
+    DATABASE_URL: TEST_DATABASE_URL,
+    INTERNAL_TOKEN: 'test-internal',
+    ...env,
+  });
   const app = await buildApp({ config, pool, storage, logger: false });
   await app.ready();
   return {
