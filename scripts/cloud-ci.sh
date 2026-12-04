@@ -28,7 +28,13 @@ if ! gh auth status >/dev/null 2>&1; then
     exit 1
 fi
 
-[ -n "$REF" ] || REF=$(git rev-parse --abbrev-ref HEAD)
+if [ -z "$REF" ]; then
+    REF=$(git rev-parse --abbrev-ref HEAD)
+    if [ "$REF" = HEAD ]; then
+        echo "HEAD is detached; pass --ref <branch>. Nothing was started." >&2
+        exit 1
+    fi
+fi
 remote_sha=$(git ls-remote origin "refs/heads/$REF" | awk '{print $1}')
 if [ -z "$remote_sha" ]; then
     echo "Branch '$REF' is not on origin. Push it first; nothing was started." >&2
@@ -59,13 +65,23 @@ if [ "$YES" != 1 ]; then
     esac
 fi
 
+# gh 2.14 has no --event flag on `gh run list`; filter on the event field instead.
+latest_run_id() {
+    gh run list --workflow streamlab-ci.yml --branch "$REF" --limit 5 --json databaseId,event \
+        --jq '[.[] | select(.event == "workflow_dispatch")][0].databaseId // empty' 2>/dev/null || true
+}
+before_id=$(latest_run_id)
+
 gh workflow run streamlab-ci.yml --ref "$REF" -f "stages=$STAGES" -f "backends=$BACKENDS"
 
 run_id=""
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 3
-    run_id=$(gh run list --workflow streamlab-ci.yml --branch "$REF" --limit 1 --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)
-    [ -n "$run_id" ] && break
+    candidate=$(latest_run_id)
+    if [ -n "$candidate" ] && [ "$candidate" != "$before_id" ]; then
+        run_id=$candidate
+        break
+    fi
 done
 if [ -z "$run_id" ]; then
     echo "Started, but could not find the run id. See: gh run list --workflow streamlab-ci.yml" >&2
