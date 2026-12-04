@@ -15,6 +15,7 @@ export interface Config {
   mediamtxHlsUrl: string;
   recordingsDir: string;
   cookieSecure: boolean;
+  workerMetricsPort: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
@@ -40,5 +41,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     mediamtxHlsUrl: env.MEDIAMTX_HLS_URL ?? 'http://localhost:8888',
     recordingsDir: env.RECORDINGS_DIR ?? '../../.data/recordings',
     cookieSecure: env.COOKIE_SECURE === 'true',
+    workerMetricsPort: Number(env.WORKER_METRICS_PORT ?? 9464),
   };
 }
