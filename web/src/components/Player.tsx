@@ -71,23 +71,32 @@ export function Player({ src, poster, thumbnailsVtt, startAt, live, onProgress }
       let mediaRecovered = false;
       let networkRecovered = false;
       let liveRetries = 0;
+      let parsed = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        parsed = true;
+        liveRetries = 0;
         setLevels(hls.levels.map((l) => `${l.height}p`));
         markReady();
       });
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal) return;
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          // Before any level exists startLoad() cannot re-request a failed manifest: load the source again.
+          const manifestFailed =
+            !parsed ||
+            data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+            data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT;
+          const retry = () => (manifestFailed ? hls.loadSource(src) : hls.startLoad());
           if (live && liveRetries < LIVE_MAX_RETRIES) {
             // A live manifest 404s until the first segments exist: keep retrying.
             liveRetries++;
-            timer = setTimeout(() => hls.startLoad(), LIVE_RETRY_MS);
+            timer = setTimeout(retry, LIVE_RETRY_MS);
             return;
           }
           if (!live && !networkRecovered) {
             networkRecovered = true;
-            hls.startLoad();
+            retry();
             return;
           }
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {

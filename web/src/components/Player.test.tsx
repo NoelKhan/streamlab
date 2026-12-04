@@ -7,6 +7,7 @@ const h = vi.hoisted(() => {
   class MockHls {
     static Events = { MANIFEST_PARSED: 'hlsManifestParsed', ERROR: 'hlsError' };
     static ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
+    static ErrorDetails = { MANIFEST_LOAD_ERROR: 'manifestLoadError', MANIFEST_LOAD_TIMEOUT: 'manifestLoadTimeOut' };
     static isSupported = () => state.supported;
     handlers: Record<string, (...args: unknown[]) => void> = {};
     levels = [{ height: 360 }, { height: 720 }];
@@ -121,6 +122,7 @@ describe('Player', () => {
 
     it('restarts loading once after a fatal network error, then shows an error', () => {
       render(<Player src="http://x/master.m3u8" />);
+      act(() => last().emit('hlsManifestParsed'));
       const fatalNet = { fatal: true, type: 'networkError' };
       act(() => last().emit('hlsError', fatalNet));
       expect(last().startLoad).toHaveBeenCalledTimes(1);
@@ -138,18 +140,40 @@ describe('Player', () => {
     it('keeps retrying a live manifest that is not there yet, then gives up', () => {
       vi.useFakeTimers();
       render(<Player src="http://x/index.m3u8" live />);
-      const fatalNet = { fatal: true, type: 'networkError' };
+      const fatalNet = { fatal: true, type: 'networkError', details: 'manifestLoadError' };
+      expect(last().loadSource).toHaveBeenCalledTimes(1);
       for (let i = 0; i < 3; i++) {
         act(() => last().emit('hlsError', fatalNet));
         act(() => void vi.advanceTimersByTime(2000));
       }
-      expect(last().startLoad).toHaveBeenCalledTimes(3);
+      // a failed manifest is requested again with loadSource (startLoad cannot, there are no levels yet)
+      expect(last().loadSource).toHaveBeenCalledTimes(4);
+      expect(last().loadSource).toHaveBeenLastCalledWith('http://x/index.m3u8');
+      expect(last().startLoad).not.toHaveBeenCalled();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       for (let i = 0; i < 20; i++) {
         act(() => last().emit('hlsError', fatalNet));
         act(() => void vi.advanceTimersByTime(2000));
       }
       expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+
+    it('resets the live retry budget after the manifest parses', () => {
+      vi.useFakeTimers();
+      render(<Player src="http://x/index.m3u8" live />);
+      const fatalNet = { fatal: true, type: 'networkError', details: 'manifestLoadError' };
+      for (let i = 0; i < 14; i++) {
+        act(() => last().emit('hlsError', fatalNet));
+        act(() => void vi.advanceTimersByTime(2000));
+      }
+      act(() => last().emit('hlsManifestParsed'));
+      // after parsing, a network error is a segment problem: startLoad, with a fresh budget
+      for (let i = 0; i < 14; i++) {
+        act(() => last().emit('hlsError', { fatal: true, type: 'networkError' }));
+        act(() => void vi.advanceTimersByTime(2000));
+      }
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(last().startLoad).toHaveBeenCalledTimes(14);
     });
   });
 });
