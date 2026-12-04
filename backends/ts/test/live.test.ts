@@ -146,6 +146,38 @@ describe('auth hook', () => {
 });
 
 describe('internal routes', () => {
+  it('rejects upper-case channel paths', async () => {
+    const { cookie } = await creator();
+    const ch = await makeChannel(cookie);
+    const upper = `live/${ch.channel.id.toUpperCase()}`;
+    expect(
+      (await auth({ action: 'publish', path: upper, query: `key=${ch.stream_key}` })).statusCode,
+    ).toBe(401);
+    expect((await auth({ action: 'read', path: upper })).statusCode).toBe(401);
+  });
+
+  it('does not log the internal token', async () => {
+    const lines: string[] = [];
+    const { buildApp } = await import('../src/app.js');
+    const { loadConfig } = await import('../src/config.js');
+    const logged = await buildApp({
+      config: loadConfig({ DATABASE_URL: 'postgres://x', INTERNAL_TOKEN: TOKEN }),
+      pool,
+      storage: (await import('./helpers.js')).fakeStorage,
+      logger: { level: 'info', stream: { write: (l: string) => void lines.push(l) } },
+    });
+    await logged.inject({
+      method: 'POST',
+      url: `/internal/mediamtx/auth?token=${TOKEN}`,
+      payload: { action: 'read', path: 'x' },
+    });
+    await logged.inject({ method: 'POST', url: `/internal/mediamtx/ready?token=wrong-${TOKEN}` });
+    await logged.close();
+    const text = lines.join('');
+    expect(text).toContain('/internal/mediamtx/auth');
+    expect(text).not.toContain(TOKEN);
+  });
+
   it('internal routes return 404 without the token', async () => {
     const { cookie } = await creator();
     const { channel } = await makeChannel(cookie);
@@ -201,6 +233,10 @@ describe('internal routes', () => {
       `select payload from jobs where kind = 'finalize_recording'`,
     );
     expect(jobs.rows.map((j) => j.payload.live_session_id)).toEqual([ended.rows[0]!.id]);
+    const delay = await pool.query<{ s: number }>(
+      `select extract(epoch from run_after - now())::float8 as s from jobs where kind = 'finalize_recording'`,
+    );
+    expect(delay.rows[0]!.s).toBeGreaterThan(7);
   });
 
   it('hooks for other paths or unknown channels are a 204 no-op', async () => {
@@ -432,6 +468,11 @@ describe('finalize', () => {
       [f.sessionId],
     );
     expect(s.rows[0]!.video_id).toBeNull();
+    const done = await pool.query(
+      'select 1 from live_sessions where id = $1 and finalized_at is not null',
+      [f.sessionId],
+    );
+    expect(done.rowCount).toBe(1);
   });
 
   it('concats only the files inside the session window, creates and links the video, then deletes them', async () => {

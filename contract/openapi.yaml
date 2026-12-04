@@ -549,7 +549,10 @@ paths:
           existing channel uuid and `query` (URL query syntax, parse it) has a `key` whose
           sha256 matches the channel's `stream_key_hash`.
         - `read` and `playback` are allowed (200) for `live/<channelId>` of an existing channel.
-        - Everything else (other actions, other paths, unknown channel, bad key) is 401.
+        - `api` and `metrics` are allowed (200) only when the body's `ip` is loopback or a docker
+          address (127.0.0.0/8, ::1, 172.16.0.0/12, 192.168.65.0/24).
+        - Everything else (other actions such as `pprof`, other paths, unknown channel, bad key,
+          a channel id that is not lowercase) is 401.
       security: []
       parameters:
         - $ref: '#/components/parameters/InternalToken'

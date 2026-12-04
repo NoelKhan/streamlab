@@ -126,14 +126,17 @@ describe('db resilience', () => {
 });
 
 describe('migrate', () => {
-  it('migrate twice applies 0001 once', async () => {
+  it('migrate twice applies each migration once', async () => {
     const pool = createPool(TEST_DATABASE_URL);
     try {
       await resetSchema(pool);
-      expect(await migrate(pool, MIGRATIONS_DIR)).toEqual(['0001_init']);
+      expect(await migrate(pool, MIGRATIONS_DIR)).toEqual([
+        '0001_init',
+        '0002_live_session_finalized',
+      ]);
       expect(await migrate(pool, MIGRATIONS_DIR)).toEqual([]);
       const { rows } = await pool.query('select version from schema_migrations');
-      expect(rows).toHaveLength(1);
+      expect(rows).toHaveLength(2);
     } finally {
       await pool.end();
     }

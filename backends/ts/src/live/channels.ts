@@ -53,7 +53,8 @@ export function keyMatches(key: string, storedHash: string): boolean {
 /** `live/<channelId>` -> the lowercase channel id, else null. */
 export function channelIdFromPath(mediaPath: string): string | null {
   const m = /^live\/([^/]+)$/.exec(mediaPath);
-  return m && UUID_RE.test(m[1]!) ? m[1]!.toLowerCase() : null;
+  // MediaMTX paths are case-sensitive: only the canonical lowercase spelling names a channel
+  return m && UUID_RE.test(m[1]!) && m[1] === m[1]!.toLowerCase() ? m[1]! : null;
 }
 
 export function playbackUrl(config: Config, channelId: string): string {

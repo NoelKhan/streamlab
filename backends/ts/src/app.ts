@@ -42,10 +42,37 @@ function codeForStatus(status: number): ErrorCode {
   return 'validation_error';
 }
 
+/** The MediaMTX hook URLs carry the internal token in the query, so keep it out of the logs. */
+export function redactUrl(url: string): string {
+  return url.replace(/([?&]token=)[^&]*/gi, '$1[redacted]');
+}
+
+function loggerOptions(logger: AppDeps['logger']): FastifyServerOptions['logger'] {
+  if (logger === false) return false;
+  const base = typeof logger === 'object' ? logger : {};
+  return {
+    ...base,
+    serializers: {
+      ...base.serializers,
+      req: (req: {
+        method: string;
+        url: string;
+        headers?: Record<string, unknown>;
+        ip?: string;
+      }) => ({
+        method: req.method,
+        url: redactUrl(req.url),
+        host: req.headers?.host as string | undefined,
+        remoteAddress: req.ip,
+      }),
+    },
+  };
+}
+
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config, pool, storage } = deps;
   const app = Fastify({
-    logger: deps.logger ?? true,
+    logger: loggerOptions(deps.logger),
     requestIdHeader: 'x-request-id',
     genReqId: () => randomUUID(),
     // only trust X-Forwarded-For from a proxy on loopback

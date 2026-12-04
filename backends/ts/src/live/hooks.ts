@@ -5,6 +5,9 @@ import { errors } from '../errors.js';
 import { enqueue } from '../jobs/queue.js';
 import { channelIdFromPath, getKeyHash, keyMatches, safeEqual } from './channels.js';
 
+// MediaMTX may still be closing the last recording segment when not-ready fires
+const FINALIZE_DELAY_MS = 10_000;
+
 const authBody = z.object({
   action: z.string(),
   path: z.string().default(''),
@@ -113,7 +116,12 @@ export async function internalRoutes(app: FastifyInstance): Promise<void> {
         [id],
       );
       for (const s of ended.rows) {
-        await enqueue(client, 'finalize_recording', { live_session_id: s.id });
+        await enqueue(
+          client,
+          'finalize_recording',
+          { live_session_id: s.id },
+          { runAfter: new Date(Date.now() + FINALIZE_DELAY_MS) },
+        );
       }
       await client.query('commit');
     } catch (err) {

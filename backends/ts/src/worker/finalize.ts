@@ -42,6 +42,7 @@ interface SessionRow {
   started_at: Date;
   ended_at: Date | null;
   video_id: string | null;
+  finalized_at: Date | null;
   owner_id: string;
   name: string;
   recording_visibility: 'private' | 'unlisted' | 'public';
@@ -85,6 +86,10 @@ async function concatToMp4(files: string[], out: string, listPath: string): Prom
   ]);
 }
 
+async function markFinalized(pool: FinalizeDeps['pool'], sessionId: string): Promise<void> {
+  await pool.query('update live_sessions set finalized_at = now() where id = $1', [sessionId]);
+}
+
 /**
  * Turns one ended live session into a video: concatenates its recording segments, creates the
  * `origin='live'` video, transcodes it, and deletes the segments only once the video is ready.
@@ -97,7 +102,7 @@ export async function handleFinalize(job: Job, deps: FinalizeDeps): Promise<void
   const transcode = deps.transcode ?? ((id: string) => transcodeVideo(id, deps));
 
   const found = await pool.query<SessionRow>(
-    `select s.id, s.channel_id, s.started_at, s.ended_at, s.video_id,
+    `select s.id, s.channel_id, s.started_at, s.ended_at, s.video_id, s.finalized_at,
             c.owner_id, c.name, c.recording_visibility
        from live_sessions s join channels c on c.id = s.channel_id
       where s.id = $1`,
@@ -105,6 +110,7 @@ export async function handleFinalize(job: Job, deps: FinalizeDeps): Promise<void
   );
   const session = found.rows[0];
   if (!session?.ended_at) return; // gone with its channel, or still live
+  if (session.finalized_at) return;
 
   const dir = path.join(deps.recordingsDir, 'live', session.channel_id);
   const files = await recordingsInWindow(dir, session.started_at, session.ended_at);
@@ -113,9 +119,9 @@ export async function handleFinalize(job: Job, deps: FinalizeDeps): Promise<void
   };
 
   const existing = await pool.query<{ id: string; status: string }>(
-    `select id, status from videos where id = $1 or live_session_id = $2
-      order by (id = $1) desc limit 1`,
-    [session.video_id ?? randomUUID(), session.id],
+    `select id, status from videos where live_session_id = $1 or id = $2::uuid
+      order by (id = $2::uuid) desc nulls last limit 1`,
+    [session.id, session.video_id],
   );
   let video = existing.rows[0];
 
@@ -125,11 +131,15 @@ export async function handleFinalize(job: Job, deps: FinalizeDeps): Promise<void
       video.id,
     ]);
     await removeFiles();
+    await markFinalized(pool, session.id);
     return;
   }
 
   if (!video || video.status === 'draft') {
-    if (files.length === 0) return; // nothing was recorded; nothing to publish
+    if (files.length === 0) {
+      await markFinalized(pool, session.id); // nothing was recorded; nothing to publish
+      return;
+    }
     await mkdir(deps.tmpRoot, { recursive: true });
     const work = await mkdtemp(path.join(deps.tmpRoot, `finalize-${session.id}-`));
     try {
@@ -174,4 +184,5 @@ export async function handleFinalize(job: Job, deps: FinalizeDeps): Promise<void
     );
   }
   await removeFiles();
+  await markFinalized(pool, session.id);
 }
