@@ -13,19 +13,27 @@ const INTERVAL_MS = 10_000;
 export function useProgressReporter(videoId: string, enabled: boolean) {
   const latest = useRef<number | null>(null);
   const sent = useRef<number | null>(null);
+  const inflight = useRef<number | null>(null);
 
   const flush = useCallback(
     (keepalive = false) => {
       const position = latest.current;
-      if (!enabled || position === null || position === sent.current) return;
-      sent.current = position;
+      if (!enabled || position === null || position === sent.current || position === inflight.current) return;
+      inflight.current = position;
+      // Only a saved position counts as sent, so a failed save is retried on the next flush.
       void api
         .PUT('/api/videos/{id}/progress', {
           params: { path: { id: videoId } },
           body: { position_s: position },
           ...(keepalive ? { keepalive: true } : {}),
         })
-        .catch(() => undefined);
+        .then((res) => {
+          if (!res.error) sent.current = position;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          inflight.current = null;
+        });
     },
     [enabled, videoId]
   );

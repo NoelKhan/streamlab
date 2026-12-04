@@ -94,6 +94,27 @@ export async function listChannels(db: Queryable, ownerId: string): Promise<Chan
   return rows;
 }
 
+export interface LiveChannelRow {
+  id: string;
+  name: string;
+  live_since: Date;
+  viewers: number;
+}
+
+/** Channels live right now, newest first; selects no key material and no owner columns. */
+export async function listLiveChannels(db: Queryable, limit = 50): Promise<LiveChannelRow[]> {
+  const { rows } = await db.query<LiveChannelRow>(
+    `select c.id, c.name, c.live_since,
+            (select count(*)::int from viewer_heartbeats h
+              where h.channel_id = c.id
+                and h.seen_at > now() - make_interval(secs => ${VIEWER_WINDOW_S})) as viewers
+       from channels c where c.live and c.live_since is not null
+      order by c.live_since desc, c.id desc limit $1`,
+    [limit],
+  );
+  return rows;
+}
+
 export async function getKeyHash(db: Queryable, id: string): Promise<string | null> {
   const { rows } = await db.query<{ stream_key_hash: string }>(
     'select stream_key_hash from channels where id = $1',

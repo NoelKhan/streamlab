@@ -461,6 +461,25 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Channel' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/live:
+    get:
+      tags: [channels]
+      operationId: listLiveChannels
+      summary: Channels that are live right now
+      description: |
+        Public. Only channels with `live` true, newest `live_since` first, at most 50. Never
+        includes stream keys, key hashes or owner details. `viewers` counts distinct viewer
+        heartbeats in the last 30 seconds, as for `getChannel`.
+      security: []
+      responses:
+        '200':
+          description: Live channels
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 50
+                items: { $ref: '#/components/schemas/LiveChannel' }
   /api/me/channels:
     get:
       tags: [channels]
@@ -875,6 +894,14 @@ components:
               type: string
               format: uri
               description: 'http://localhost:8888/live/<channelId>/index.m3u8'
+    LiveChannel:
+      type: object
+      required: [id, name, live_since, viewers]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        live_since: { type: string, format: date-time }
+        viewers: { type: integer, minimum: 0 }
     MediaMtxAuthRequest:
       type: object
       description: Body MediaMTX posts to the external auth hook

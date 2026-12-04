@@ -16,7 +16,7 @@ export function LivePlayer({ channelId, src, viewers }: Props) {
   return (
     <div>
       {src ? (
-        <Player src={src} />
+        <Player src={src} live />
       ) : (
         <div className="offline" role="status">
           This channel is offline.

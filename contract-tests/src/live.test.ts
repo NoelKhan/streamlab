@@ -93,6 +93,16 @@ async function newChannel(c: Client, recordingVisibility = 'public'): Promise<Cr
 
 const publishUrl = (ch: Created): string => `${ch.ingest.server}/${ch.ingest.key}`;
 
+it('GET /api/live is public, returns an array and exposes no key or owner fields', async () => {
+  const res = await newClient().json<Record<string, unknown>[]>('GET', '/api/live');
+  expect(res.status).toBe(200);
+  expect(Array.isArray(res.body)).toBe(true);
+  expect(res.body.length).toBeLessThanOrEqual(50);
+  for (const item of res.body) {
+    expect(Object.keys(item).sort()).toEqual(['id', 'live_since', 'name', 'viewers']);
+  }
+});
+
 it('ffmpeg publishing testsrc2 to the ingest URL makes the channel live and index.m3u8 returns 200 within 20 s', async () => {
   const c = newClient();
   await signup(c, 'creator');
@@ -105,6 +115,8 @@ it('ffmpeg publishing testsrc2 to the ingest URL makes the channel live and inde
     });
     expect(live.playback?.hls).toMatch(/\/live\/.+\/index\.m3u8$/);
     await until('index.m3u8', 20_000, async () => (await fetch(live.playback!.hls)).status === 200);
+    const listed = await c.json<{ id: string }[]>('GET', '/api/live');
+    expect(listed.body.map((x) => x.id)).toContain(ch.channel.id);
   } finally {
     pub.proc.kill('SIGINT');
     await pub.exited;

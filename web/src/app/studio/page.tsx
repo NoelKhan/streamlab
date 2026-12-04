@@ -13,27 +13,28 @@ type Video = components['schemas']['Video'];
 const POLL_MS = 2000;
 const BUSY = new Set(['uploaded', 'processing']);
 
+const fetchMine = () => api.GET('/api/me/videos');
+
 function MyVideos() {
   const [videos, setVideos] = useState<Video[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const { data, error: err } = await api.GET('/api/me/videos');
-    if (data) setVideos(data);
-    else setError(errorMessage(err, 'Could not load your videos'));
+  const applyList = useCallback((result: Awaited<ReturnType<typeof fetchMine>>) => {
+    if (result.data) setVideos(result.data);
+    else setError(errorMessage(result.error, 'Could not load your videos'));
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    api.GET('/api/me/videos').then(({ data, error: err }) => {
-      if (cancelled) return;
-      if (data) setVideos(data);
-      else setError(errorMessage(err, 'Could not load your videos'));
+    void fetchMine().then((result) => {
+      if (!cancelled) applyList(result);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [applyList]);
+
+  const load = useCallback(async () => applyList(await fetchMine()), [applyList]);
 
   // Poll every 2 s only while something is still being processed.
   const anyBusy = videos?.some((video) => BUSY.has(video.status)) ?? false;

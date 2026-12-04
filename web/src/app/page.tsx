@@ -7,7 +7,7 @@ import { api, errorMessage } from '@/lib/api';
 import type { components } from '@/lib/schema';
 
 type Summary = components['schemas']['VideoSummary'];
-type Channel = components['schemas']['Channel'];
+type LiveChannel = components['schemas']['LiveChannel'];
 
 export default function HomePage() {
   const [query, setQuery] = useState('');
@@ -17,7 +17,7 @@ export default function HomePage() {
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [live, setLive] = useState<Channel[]>([]);
+  const [live, setLive] = useState<LiveChannel[]>([]);
   const loading = loadedFor !== active || loadingMore;
 
   useEffect(() => {
@@ -53,9 +53,14 @@ export default function HomePage() {
     setLoadingMore(false);
   }
 
-  // There is no public "who is live" listing in the API, so the strip shows the signed-in creator's own live channels.
   useEffect(() => {
-    api.GET('/api/me/channels').then(({ data }) => setLive((data ?? []).filter((c) => c.live)));
+    let cancelled = false;
+    api.GET('/api/live').then(({ data }) => {
+      if (!cancelled) setLive(data ?? []);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   function search(event: FormEvent) {

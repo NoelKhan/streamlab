@@ -42,4 +42,16 @@ describe('useProgressReporter', () => {
     vi.advanceTimersByTime(20_000);
     expect(put).not.toHaveBeenCalled();
   });
+
+  it('retries a failed save on the next tick', async () => {
+    put.mockResolvedValueOnce({ error: { error: { code: 'internal', message: 'x' } } });
+    const { result } = renderHook(() => useProgressReporter('v1', true));
+    result.current(12, 'tick');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(put).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(put).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(put).toHaveBeenCalledTimes(2);
+  });
 });

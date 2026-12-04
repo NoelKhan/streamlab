@@ -15,6 +15,8 @@ interface Secret {
   ingest: Ingest;
 }
 
+const fetchChannels = () => api.GET('/api/me/channels');
+
 export function ChannelManager() {
   const [channels, setChannels] = useState<Channel[] | null>(null);
   const [name, setName] = useState('');
@@ -22,23 +24,22 @@ export function ChannelManager() {
   const [secret, setSecret] = useState<Secret | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const { data, error: err } = await api.GET('/api/me/channels');
-    if (data) setChannels(data);
-    else setError(errorMessage(err, 'Could not load channels'));
+  const applyList = useCallback((result: Awaited<ReturnType<typeof fetchChannels>>) => {
+    if (result.data) setChannels(result.data);
+    else setError(errorMessage(result.error, 'Could not load channels'));
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    api.GET('/api/me/channels').then(({ data, error: err }) => {
-      if (cancelled) return;
-      if (data) setChannels(data);
-      else setError(errorMessage(err, 'Could not load channels'));
+    void fetchChannels().then((result) => {
+      if (!cancelled) applyList(result);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [applyList]);
+
+  const load = useCallback(async () => applyList(await fetchChannels()), [applyList]);
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -53,6 +54,8 @@ export function ChannelManager() {
   }
 
   async function rotate(channel: Channel) {
+    if (!window.confirm(`Rotate the stream key for ${channel.name}? The current key stops working immediately.`))
+      return;
     setError(null);
     const { data, error: err } = await api.POST('/api/channels/{id}/rotate-key', {
       params: { path: { id: channel.id } },

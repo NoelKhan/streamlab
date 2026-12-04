@@ -307,6 +307,34 @@ describe('channel routes', () => {
   });
 });
 
+describe('public live listing', () => {
+  it('lists only live channels, newest first, with viewers and no secrets', async () => {
+    const { cookie } = await creator();
+    await pool.query('delete from channels');
+    const a = await makeChannel(cookie);
+    const b = await makeChannel(cookie);
+    await makeChannel(cookie); // stays offline
+    await hook('ready', a.channel.id);
+    await hook('ready', b.channel.id);
+    await pool.query(`update channels set live_since = now() - interval '1 hour' where id = $1`, [
+      a.channel.id,
+    ]);
+    await app.inject({
+      method: 'POST',
+      url: `/api/channels/${b.channel.id}/heartbeat`,
+      payload: { viewer_id: randomUUID() },
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/live' });
+    expect(res.statusCode).toBe(200);
+    const list = res.json() as { id: string; viewers: number }[];
+    expect(list.map((c) => c.id)).toEqual([b.channel.id, a.channel.id]);
+    expect(list.map((c) => c.viewers)).toEqual([1, 0]);
+    expect(Object.keys(list[0]!).sort()).toEqual(['id', 'live_since', 'name', 'viewers']);
+    expect(res.body).not.toContain(a.stream_key);
+    expect(res.body).not.toContain('owner');
+  });
+});
+
 describe('heartbeat', () => {
   it('heartbeat counts distinct viewers seen in 30 s', async () => {
     const { cookie } = await creator();

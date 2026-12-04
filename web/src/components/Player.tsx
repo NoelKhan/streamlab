@@ -1,7 +1,7 @@
 'use client';
 
 import Hls from 'hls.js';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { findCue, parseThumbnailsVtt, type ThumbCue } from '@/lib/thumbnails';
 
 export interface PlayerProps {
@@ -9,16 +9,26 @@ export interface PlayerProps {
   poster?: string | null;
   thumbnailsVtt?: string | null;
   startAt?: number;
+  /** A live stream: a missing manifest at stream start is retried instead of failing. */
+  live?: boolean;
   /** Called with the playback position on `timeupdate` ('tick') and when playback pauses or ends ('pause'). */
   onProgress?: (positionS: number, reason: 'tick' | 'pause') => void;
 }
 
-export function Player({ src, poster, thumbnailsVtt, startAt, onProgress }: PlayerProps) {
+const LIVE_RETRY_MS = 2000;
+const LIVE_MAX_RETRIES = 15;
+
+export function Player({ src, poster, thumbnailsVtt, startAt, live, onProgress }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const onProgressRef = useRef(onProgress);
+  const startAtRef = useRef(startAt);
+  const readyRef = useRef(false); // manifest/metadata is loaded, so currentTime can be set
+  const touchedRef = useRef(false); // the user has started playing or seeking
+  const appliedRef = useRef<number | null>(null);
   const [levels, setLevels] = useState<string[]>([]);
   const [level, setLevel] = useState(-1);
+  const [failed, setFailed] = useState(false);
   const [cues, setCues] = useState<ThumbCue[]>([]);
   const [position, setPosition] = useState(0);
   const [preview, setPreview] = useState<{ cue: ThumbCue; left: number } | null>(null);
@@ -27,22 +37,70 @@ export function Player({ src, poster, thumbnailsVtt, startAt, onProgress }: Play
     onProgressRef.current = onProgress;
   });
 
+  // The saved position can arrive after the stream is ready (it comes with the signed-in video read).
+  // Apply it once, as long as the user has not started playing or seeking themselves.
+  const applyStart = useCallback(() => {
+    const video = videoRef.current;
+    const at = startAtRef.current;
+    if (!video || !readyRef.current || touchedRef.current || appliedRef.current !== null) return;
+    if (at && at > 0) {
+      appliedRef.current = at;
+      video.currentTime = at;
+    }
+  }, []);
+
+  useEffect(() => {
+    startAtRef.current = startAt;
+    applyStart();
+  }, [startAt, applyStart]);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    const seekToStart = () => {
-      if (startAt && startAt > 0) video.currentTime = startAt;
+    readyRef.current = false;
+    touchedRef.current = false;
+    appliedRef.current = null;
+    setFailed(false);
+    const markReady = () => {
+      readyRef.current = true;
+      applyStart();
     };
     if (Hls.isSupported()) {
       const hls = new Hls();
       hlsRef.current = hls;
+      let mediaRecovered = false;
+      let networkRecovered = false;
+      let liveRetries = 0;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setLevels(hls.levels.map((l) => `${l.height}p`));
-        seekToStart();
+        markReady();
+      });
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          if (live && liveRetries < LIVE_MAX_RETRIES) {
+            // A live manifest 404s until the first segments exist: keep retrying.
+            liveRetries++;
+            timer = setTimeout(() => hls.startLoad(), LIVE_RETRY_MS);
+            return;
+          }
+          if (!live && !networkRecovered) {
+            networkRecovered = true;
+            hls.startLoad();
+            return;
+          }
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
+          mediaRecovered = true;
+          hls.recoverMediaError();
+          return;
+        }
+        setFailed(true);
       });
       hls.loadSource(src);
       hls.attachMedia(video);
       return () => {
+        clearTimeout(timer);
         hls.destroy();
         hlsRef.current = null;
         setLevels([]);
@@ -51,14 +109,12 @@ export function Player({ src, poster, thumbnailsVtt, startAt, onProgress }: Play
     }
     // Native HLS (Safari): the element parses the manifest itself.
     video.src = src;
-    video.addEventListener('loadedmetadata', seekToStart, { once: true });
+    video.addEventListener('loadedmetadata', markReady, { once: true });
     return () => {
-      video.removeEventListener('loadedmetadata', seekToStart);
+      video.removeEventListener('loadedmetadata', markReady);
       video.removeAttribute('src');
     };
-    // startAt is only the initial position; changing it must not reload the stream.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+  }, [src, live, applyStart]);
 
   useEffect(() => {
     if (!thumbnailsVtt) return;
@@ -97,10 +153,24 @@ export function Player({ src, poster, thumbnailsVtt, startAt, onProgress }: Play
         poster={poster ?? undefined}
         controls
         playsInline
+        onPlay={() => {
+          touchedRef.current = true;
+        }}
+        onSeeking={(e) => {
+          // Our own start seek lands on the applied position; anything else is the user.
+          if (appliedRef.current === null || Math.abs(e.currentTarget.currentTime - appliedRef.current) > 0.5) {
+            touchedRef.current = true;
+          }
+        }}
         onTimeUpdate={() => report('tick')}
         onPause={() => report('pause')}
         onEnded={() => report('pause')}
       />
+      {failed && (
+        <p role="alert" className="error">
+          This stream could not be played. Reload the page to try again.
+        </p>
+      )}
       {(levels.length > 0 || cues.length > 0) && (
         <div className="player-bar">
           {levels.length > 0 && (

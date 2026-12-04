@@ -276,6 +276,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channels that are live right now
+         * @description Public. Only channels with `live` true, newest `live_since` first, at most 50. Never
+         *     includes stream keys, key hashes or owner details. `viewers` counts distinct viewer
+         *     heartbeats in the last 30 seconds, as for `getChannel`.
+         */
+        get: operations["listLiveChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/channels": {
         parameters: {
             query?: never;
@@ -585,6 +607,14 @@ export interface components {
                  */
                 hls: string;
             };
+        };
+        LiveChannel: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            live_since: string;
+            viewers: number;
         };
         /** @description Body MediaMTX posts to the external auth hook */
         MediaMtxAuthRequest: {
@@ -1212,6 +1242,26 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    listLiveChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live channels */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveChannel"][];
+                };
+            };
         };
     };
     listMyChannels: {

@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('@/lib/api', () => ({
@@ -23,10 +23,13 @@ const channel = (id: string, name: string) => ({
 });
 
 describe('ChannelManager', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(() => {
     get.mockReset();
     post.mockReset();
     localStorage.clear();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
     get.mockResolvedValue({ data: [channel('c1', 'Main stage')] });
   });
 
@@ -59,5 +62,13 @@ describe('ChannelManager', () => {
     await user.click(await screen.findByRole('button', { name: 'Rotate key for Main stage' }));
     await waitFor(() => expect(screen.getByText('c1?key=rotated')).toBeInTheDocument());
     expect(post.mock.calls[0]?.[0]).toBe('/api/channels/{id}/rotate-key');
+  });
+
+  it('does not rotate when the confirmation is declined', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<ChannelManager />);
+    await user.click(await screen.findByRole('button', { name: 'Rotate key for Main stage' }));
+    expect(post).not.toHaveBeenCalled();
   });
 });

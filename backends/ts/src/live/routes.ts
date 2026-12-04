@@ -9,6 +9,7 @@ import {
   ingestInfo,
   insertChannel,
   listChannels,
+  listLiveChannels,
   newStreamKey,
   playbackUrl,
   setKeyHash,
@@ -67,6 +68,8 @@ export async function channelRoutes(app: FastifyInstance): Promise<void> {
     const user = app.requireUser(req);
     return (await listChannels(pool, user.id)).map(channelJson);
   });
+
+  app.get('/api/live', async () => listLiveChannels(pool));
 
   app.get('/api/channels/:id', async (req) => {
     const { id } = req.params as { id: string };

@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => {
   const state = { supported: true, instances: [] as unknown[] };
   class MockHls {
     static Events = { MANIFEST_PARSED: 'hlsManifestParsed', ERROR: 'hlsError' };
+    static ErrorTypes = { NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError' };
     static isSupported = () => state.supported;
     handlers: Record<string, (...args: unknown[]) => void> = {};
     levels = [{ height: 360 }, { height: 720 }];
@@ -13,14 +14,16 @@ const h = vi.hoisted(() => {
     loadSource = vi.fn();
     attachMedia = vi.fn();
     destroy = vi.fn();
+    startLoad = vi.fn();
+    recoverMediaError = vi.fn();
     constructor() {
       state.instances.push(this);
     }
     on(event: string, fn: (...args: unknown[]) => void) {
       this.handlers[event] = fn;
     }
-    emit(event: string) {
-      this.handlers[event]?.(event, {});
+    emit(event: string, data: unknown = {}) {
+      this.handlers[event]?.(event, data);
     }
   }
   return { state, MockHls };
@@ -82,5 +85,71 @@ describe('Player', () => {
     const instance = last();
     unmount();
     expect(instance.destroy).toHaveBeenCalled();
+  });
+
+  it('applies a startAt that arrives after the manifest, until playback has started', () => {
+    const { container, rerender } = render(<Player src="http://x/master.m3u8" />);
+    const video = container.querySelector('video') as HTMLVideoElement;
+    act(() => last().emit('hlsManifestParsed'));
+    expect(video.currentTime).toBe(0);
+    rerender(<Player src="http://x/master.m3u8" startAt={42} />);
+    expect(video.currentTime).toBe(42);
+  });
+
+  it('ignores a late startAt once the user has started playing', () => {
+    const { container, rerender } = render(<Player src="http://x/master.m3u8" />);
+    const video = container.querySelector('video') as HTMLVideoElement;
+    act(() => last().emit('hlsManifestParsed'));
+    fireEvent.play(video);
+    rerender(<Player src="http://x/master.m3u8" startAt={42} />);
+    expect(video.currentTime).toBe(0);
+  });
+
+  describe('fatal errors', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('recovers once from a fatal media error, then shows an error', () => {
+      render(<Player src="http://x/master.m3u8" />);
+      const fatalMedia = { fatal: true, type: 'mediaError' };
+      act(() => last().emit('hlsError', fatalMedia));
+      expect(last().recoverMediaError).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      act(() => last().emit('hlsError', fatalMedia));
+      expect(last().recoverMediaError).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('alert')).toHaveTextContent(/could not be played/);
+    });
+
+    it('restarts loading once after a fatal network error, then shows an error', () => {
+      render(<Player src="http://x/master.m3u8" />);
+      const fatalNet = { fatal: true, type: 'networkError' };
+      act(() => last().emit('hlsError', fatalNet));
+      expect(last().startLoad).toHaveBeenCalledTimes(1);
+      act(() => last().emit('hlsError', fatalNet));
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+
+    it('ignores non-fatal errors', () => {
+      render(<Player src="http://x/master.m3u8" />);
+      act(() => last().emit('hlsError', { fatal: false, type: 'networkError' }));
+      expect(last().startLoad).not.toHaveBeenCalled();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('keeps retrying a live manifest that is not there yet, then gives up', () => {
+      vi.useFakeTimers();
+      render(<Player src="http://x/index.m3u8" live />);
+      const fatalNet = { fatal: true, type: 'networkError' };
+      for (let i = 0; i < 3; i++) {
+        act(() => last().emit('hlsError', fatalNet));
+        act(() => void vi.advanceTimersByTime(2000));
+      }
+      expect(last().startLoad).toHaveBeenCalledTimes(3);
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      for (let i = 0; i < 20; i++) {
+        act(() => last().emit('hlsError', fatalNet));
+        act(() => void vi.advanceTimersByTime(2000));
+      }
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
   });
 });
