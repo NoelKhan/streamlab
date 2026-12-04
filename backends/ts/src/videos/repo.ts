@@ -177,7 +177,29 @@ export interface Cursor {
   id: string;
 }
 
-const TS_RE = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)$/;
+const TS_RE =
+  /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.\d{1,6})?(?:Z|[+-](\d\d)(?::?(\d\d))?)$/;
+
+/** True when the text is a real calendar date and time, so the ::timestamptz cast cannot throw. */
+function isValidTimestamp(text: string): boolean {
+  const m = TS_RE.exec(text);
+  if (!m) return false;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const offHour = Number(m[7] ?? 0);
+  const offMin = Number(m[8] ?? 0);
+  if (year < 1 || month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false;
+  if (offHour > 15 || offMin > 59) return false;
+  const d = new Date(Date.UTC(2000, month - 1, day)); // 2000 is a leap year; fix the year below
+  d.setUTCFullYear(year);
+  return day >= 1 && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
 
 export function encodeCursor(row: Pick<SummaryRow, 'created_at_raw' | 'id'>): string {
   return Buffer.from(`${row.created_at_raw}|${row.id}`, 'utf8').toString('base64url');
@@ -191,7 +213,7 @@ export function decodeCursor(raw: string): Cursor {
   const sep = text.lastIndexOf('|');
   const createdAt = text.slice(0, sep);
   const id = text.slice(sep + 1);
-  if (sep < 0 || !TS_RE.test(createdAt) || !UUID_RE.test(id)) throw bad();
+  if (sep < 0 || !isValidTimestamp(createdAt) || !UUID_RE.test(id)) throw bad();
   return { createdAt, id: id.toLowerCase() };
 }
 

@@ -388,11 +388,45 @@ describe('catalog', () => {
   });
 
   it('bad cursor or limit is 400', async () => {
-    for (const q of ['cursor=garbage!', 'cursor=bm9wZQ', 'limit=0', 'limit=51', 'limit=abc']) {
+    const id = randomUUID();
+    const impossible = (ts: string) => Buffer.from(`${ts}|${id}`).toString('base64url');
+    const qs = [
+      'cursor=garbage!',
+      'cursor=bm9wZQ',
+      `cursor=${impossible('2026-13-45 99:99:99+00')}`,
+      `cursor=${impossible('2026-02-30 10:00:00+00')}`,
+      `cursor=${impossible('0000-01-01 10:00:00+00')}`,
+      'limit=0',
+      'limit=51',
+      'limit=abc',
+      'q=a%00b',
+      'tag=a%00b',
+      `q=${'x'.repeat(201)}`,
+    ];
+    for (const q of qs) {
       const res = await call('GET', `/api/videos?${q}`);
       expect(res.statusCode, q).toBe(400);
       expect(res.json().error.code).toBe('validation_error');
     }
+  });
+});
+
+describe('NUL bytes and lengths in bodies', () => {
+  it('are 400 validation_error, not 500', async () => {
+    const creator = await account();
+    const bad = [
+      { title: 'a\u0000b', size_bytes: 5 },
+      { title: 'x', description: 'a\u0000b', size_bytes: 5 },
+      { title: 'x', tags: ['a\u0000b'], size_bytes: 5 },
+    ];
+    for (const payload of bad) {
+      const res = await call('POST', '/api/videos', creator, payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+      expect(res.json().error.code).toBe('validation_error');
+    }
+    const { video } = await createVideo(creator);
+    const res = await call('PATCH', `/api/videos/${video.id}`, creator, { title: 'a\u0000b' });
+    expect(res.statusCode).toBe(400);
   });
 });
 

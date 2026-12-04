@@ -231,6 +231,10 @@ describe('videos', () => {
     const bad = await newClient().json<ErrorBody>('GET', '/api/videos?cursor=garbage!');
     expect(bad.status).toBe(400);
     expect(bad.body.error.code).toBe('validation_error');
+    const impossible = Buffer.from(`2026-13-45 99:99:99+00|${randomUUID()}`).toString('base64url');
+    expect((await newClient().json('GET', `/api/videos?cursor=${impossible}`)).status).toBe(400);
+    expect((await newClient().json('GET', '/api/videos?q=a%00b')).status).toBe(400);
+    expect((await newClient().json('GET', `/api/videos?q=${'x'.repeat(201)}`)).status).toBe(400);
     expect((await newClient().json('GET', '/api/videos?limit=51')).status).toBe(400);
     expect((await newClient().json('GET', '/api/videos?limit=0')).status).toBe(400);
   });
@@ -249,6 +253,14 @@ describe('videos', () => {
     }
     const none = await newClient().json<Page>('GET', `/api/videos?q=${encodeURIComponent('%')}`);
     expect(none.body.items.every((i) => i.title.includes('%'))).toBe(true);
+    // a literal % matches only titles that contain one
+    const pct = await createVideo(owner, { title: `100% ${key}` });
+    await sql(`update videos set status = 'ready', visibility = 'public' where id = $1`, [
+      pct.video.id,
+    ]);
+    const hit = await newClient().json<Page>('GET', `/api/videos?q=${encodeURIComponent('100% ')}`);
+    expect(hit.body.items.map((i) => i.id)).toContain(pct.video.id);
+    expect(hit.body.items.every((i) => i.title.includes('100% '))).toBe(true);
   });
 
   it('delete removes the row and the objects', async () => {

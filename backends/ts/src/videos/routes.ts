@@ -24,10 +24,16 @@ import { canView } from './visibility.js';
 
 const MAX_SOURCE_BYTES = 2 * 1024 ** 3;
 
+/** Postgres text cannot hold NUL; reject it here instead of failing the query with a 500. */
+const text = (max?: number) => {
+  const base = z.string().refine((v) => !v.includes('\0'), 'must not contain NUL bytes');
+  return max === undefined ? base : base.max(max);
+};
+
 const visibility = z.enum(['private', 'unlisted', 'public']);
-const title = z.string().min(1).max(200);
-const description = z.string().max(5000);
-const tags = z.array(z.string().min(1).max(40)).max(20);
+const title = text(200).refine((v) => v.length >= 1, 'must not be empty');
+const description = text(5000);
+const tags = z.array(text(40).refine((v) => v.length >= 1, 'must not be empty')).max(20);
 
 const createBody = z
   .object({
@@ -51,8 +57,8 @@ const patchBody = z
 
 const listQuery = z
   .object({
-    q: z.string().optional(),
-    tag: z.string().optional(),
+    q: text(200).optional(),
+    tag: text().optional(),
     cursor: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
   })
