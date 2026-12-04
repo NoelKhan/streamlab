@@ -22,6 +22,7 @@ srt: no
 # Publishers and readers are authorised by the backend.
 authMethod: http
 # Overridden by MTX_AUTHHTTPADDRESS in compose, which appends ?token=$INTERNAL_TOKEN.
+# The runOn* hooks below are run by a shell and read HOOK_BASE_URL from the container env.
 authHTTPAddress: http://host.docker.internal:8080/internal/mediamtx/auth
 
 paths:
@@ -30,5 +31,5 @@ paths:
     recordFormat: fmp4
     recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f
     recordSegmentDuration: 10s
-    runOnReady: wget -qO- --post-data "path=$MTX_PATH" "http://host.docker.internal:8080/internal/mediamtx/ready?token=${INTERNAL_TOKEN}"
-    runOnNotReady: wget -qO- --post-data "path=$MTX_PATH" "http://host.docker.internal:8080/internal/mediamtx/not-ready?token=${INTERNAL_TOKEN}"
+    runOnReady: wget -qO- --post-data "path=$MTX_PATH" "${HOOK_BASE_URL}/internal/mediamtx/ready?token=${INTERNAL_TOKEN}"
+    runOnNotReady: wget -qO- --post-data "path=$MTX_PATH" "${HOOK_BASE_URL}/internal/mediamtx/not-ready?token=${INTERNAL_TOKEN}"

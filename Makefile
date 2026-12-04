@@ -15,15 +15,18 @@ services-logs:
 	$(COMPOSE) logs -f
 
 # Prod-like run: the built api/worker/web images join the already-running services
-# (make services-up first). `down` stops only these three; the base stack stays up.
+# (make services-up first). MediaMTX is recreated so its hooks call http://api:8080 on the compose
+# network. `down` stops the three and puts the hooks back on the host API; the base stack stays up.
 up:
 	@$(COMPOSE) ps --status running --services | grep -qx postgres || { echo "The base services are not running: make services-up first"; exit 1; }
 	@$(COMPOSE) exec -T postgres psql -U streamlab -d streamlab -tAc "select 1 from pg_database where datname='streamlab_app'" | grep -q 1 \
 		|| $(COMPOSE) exec -T postgres psql -U streamlab -d streamlab -c 'create database streamlab_app'
-	$(COMPOSE) --profile app up -d --build --no-deps api worker web
+	STREAMLAB_HOOK_BASE_URL=http://api:8080 $(COMPOSE) --profile app up -d --build --no-deps mediamtx api worker web
 
+# mediamtx is recreated with the host-API hook URL again (the dev/CI default).
 down:
 	$(COMPOSE) --profile app rm -sf api worker web
+	$(COMPOSE) up -d --no-deps mediamtx
 
 # Prometheus (9090) and Grafana (3001, dashboard "streamlab overview"); needs `make up`.
 obs-up:
