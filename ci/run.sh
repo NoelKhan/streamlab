@@ -108,7 +108,7 @@ stage_preflight() {
     echo "ffmpeg: $(command -v ffmpeg || echo missing)"
     if ! command -v node > /dev/null || ! command -v npm > /dev/null; then echo "node and npm are required"; return 1; fi
     if docker_ok; then echo "docker: running ($(docker version --format '{{.Server.Version}}' 2>&1))"; else echo "docker: not running"; fi
-    echo "free disk: $(($(disk_free_kb) / 1024 / 1024)) GB"
+    if kb=$(disk_free_kb); then echo "free disk: $((kb / 1024 / 1024)) GB"; else echo "free disk: unknown"; fi
     echo "backends: ${BACKENDS:-none}"
     if [ "$MODE" = full ]; then
         for s in services contract e2e live images; do want_stage "$s" && need_docker=1; done
@@ -321,7 +321,7 @@ stage_images() {
 }
 
 stage_audit() {
-    local d out rc be
+    local d out rc be net=0
     STAGE_RC=0
     for d in $(node_packages) "$PROJECT_DIR/contract"; do
         [ -f "$d/package-lock.json" ] || continue
@@ -331,8 +331,10 @@ stage_audit() {
         echo "$out" | tail -25
         if [ "$rc" -ne 0 ]; then
             if echo "$out" | grep -qiE 'ENOTFOUND|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|audit endpoint'; then
+                # a registry error is not a finding, but it must not hide an earlier failure
                 SKIP_NOTE="npm audit could not reach the registry"
-                return 77
+                net=1
+                continue
             fi
             STAGE_RC=1
         fi
@@ -343,7 +345,9 @@ stage_audit() {
             go) command -v govulncheck > /dev/null && step "govulncheck ($be)" "$PROJECT_DIR/backends/$be" govulncheck ./... ;;
         esac
     done
-    return "$STAGE_RC"
+    if [ "$STAGE_RC" -ne 0 ]; then return 1; fi
+    if [ "$net" = 1 ]; then return 77; fi
+    return 0
 }
 
 do_teardown() {
@@ -357,7 +361,7 @@ do_teardown() {
         SERVICES_OWNED=0
     fi
     log_step "generated media"
-    rm -rf "$E2E_SCRATCH"
+    rm_scratch_dir "$E2E_SCRATCH" || rc=1
     if [ -n "$IMAGES_BUILT" ]; then
         log_step "images"
         for img in $IMAGES_BUILT; do docker rmi -f "$img" || rc=1; done
@@ -420,8 +424,8 @@ for stg in $ALL_STAGES; do
         printf '  %-10s %-5s %4ss  %s\n' "$stg" skip 0 "$HALT_REASON"
         continue
     fi
-    if [ "$(disk_free_kb)" -lt $((5 * 1024 * 1024)) ]; then
-        HALT_REASON="low disk"
+    if disk_low; then
+        HALT_REASON=$DISK_MSG
         ANY_FAIL=1
         record "$stg" skip 0 "$HALT_REASON"
         printf '  %-10s %-5s %4ss  %s\n' "$stg" skip 0 "$HALT_REASON"

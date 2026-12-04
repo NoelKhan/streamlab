@@ -45,7 +45,48 @@ ci_init_env() {
 say() { printf '%s\n' "$*"; }
 log_step() { printf '\n== %s\n' "$*"; }
 
-disk_free_kb() { df -k "$REPO_ROOT" | awk 'NR == 2 { print $4 }'; }
+# disk_free_kb: free KB under the repo; prints nothing and returns 1 when df gives no number.
+disk_free_kb() {
+    local kb
+    kb=$(df -k "$REPO_ROOT" 2> /dev/null | awk 'NR == 2 { print $4 }')
+    case $kb in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    echo "$kb"
+}
+
+# disk_low: succeeds (and sets DISK_MSG) when free disk is below 5 GB or cannot be read.
+# Fails closed: an unreadable df counts as low disk.
+disk_low() {
+    local kb
+    if ! kb=$(disk_free_kb); then
+        DISK_MSG="free disk unknown (df gave no number), stopping to be safe"
+        return 0
+    fi
+    if [ "$kb" -lt $((5 * 1024 * 1024)) ]; then
+        DISK_MSG="low disk ($((kb / 1024 / 1024)) GB free, need 5 GB)"
+        return 0
+    fi
+    return 1
+}
+
+# rm_scratch_dir <path>: rm -rf, but only for a path strictly inside $SCRATCH (no ".." parts).
+rm_scratch_dir() {
+    local d=${1:-}
+    case $d in
+        *..*)
+            echo "refusing to delete $d: contains '..'" >&2
+            return 1
+            ;;
+    esac
+    case $d in
+        "$SCRATCH"/?*) rm -rf "$d" ;;
+        *)
+            echo "refusing to delete $d: outside the scratch root ${SCRATCH:-<unset>}" >&2
+            return 1
+            ;;
+    esac
+}
 
 port_open() { (exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null; }
 
