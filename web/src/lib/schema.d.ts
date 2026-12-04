@@ -287,7 +287,8 @@ export interface paths {
          * Channels that are live right now
          * @description Public. Only channels with `live` true, newest `live_since` first, at most 50. Never
          *     includes stream keys, key hashes or owner details. `viewers` counts distinct viewer
-         *     heartbeats in the last 30 seconds, as for `getChannel`.
+         *     heartbeats in the last 30 seconds, as for `getChannel`. Limited to 120 requests per IP
+         *     per minute.
          */
         get: operations["listLiveChannels"];
         put?: never;
@@ -1262,6 +1263,7 @@ export interface operations {
                     "application/json": components["schemas"]["LiveChannel"][];
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     listMyChannels: {
