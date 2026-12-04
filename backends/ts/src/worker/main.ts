@@ -21,7 +21,11 @@ async function main(): Promise<void> {
     finalize_recording: (job) => handleFinalize(job, finalizeDeps),
   };
   const metrics = createWorkerMetrics();
-  const metricsServer = await startMetricsServer(metrics.registry, config.workerMetricsPort);
+  const metricsServer = await startMetricsServer(
+    metrics.registry,
+    config.workerMetricsPort,
+    config.workerMetricsHost,
+  );
 
   const ac = new AbortController();
   const onSignal = (): void => {

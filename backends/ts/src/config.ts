@@ -17,6 +17,8 @@ export interface Config {
   recordingsDir: string;
   cookieSecure: boolean;
   workerMetricsPort: number;
+  /** Interface the worker's metrics server binds to; 0.0.0.0 inside a container so Prometheus can scrape it. */
+  workerMetricsHost: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
@@ -44,5 +46,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     recordingsDir: env.RECORDINGS_DIR ?? '../../.data/recordings',
     cookieSecure: env.COOKIE_SECURE === 'true',
     workerMetricsPort: Number(env.WORKER_METRICS_PORT ?? 9464),
+    workerMetricsHost: env.WORKER_METRICS_HOST ?? '127.0.0.1',
   };
 }

@@ -1,0 +1,9 @@
+# Build context for backends/ts/Dockerfile is this folder; the Dockerfile copies only what it needs.
+**/node_modules
+**/dist
+**/.next
+.data
+.ci
+e2e
+web
+contract-tests

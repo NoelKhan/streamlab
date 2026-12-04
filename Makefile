@@ -2,7 +2,7 @@
 export COMPOSE_PROJECT_NAME ?= streamlab
 COMPOSE := docker compose -f infra/compose.yaml
 
-.PHONY: services-up services-down services-logs
+.PHONY: services-up services-down services-logs up down obs-up obs-down
 services-up:
 	mkdir -p .data/recordings
 	$(COMPOSE) up -d --wait --remove-orphans postgres seaweedfs mediamtx
@@ -13,6 +13,24 @@ services-down:
 
 services-logs:
 	$(COMPOSE) logs -f
+
+# Prod-like run: the built api/worker/web images join the already-running services
+# (make services-up first). `down` stops only these three; the base stack stays up.
+up:
+	@$(COMPOSE) ps --status running --services | grep -qx postgres || { echo "The base services are not running: make services-up first"; exit 1; }
+	@$(COMPOSE) exec -T postgres psql -U streamlab -d streamlab -tAc "select 1 from pg_database where datname='streamlab_app'" | grep -q 1 \
+		|| $(COMPOSE) exec -T postgres psql -U streamlab -d streamlab -c 'create database streamlab_app'
+	$(COMPOSE) --profile app up -d --build --no-deps api worker web
+
+down:
+	$(COMPOSE) --profile app rm -sf api worker web
+
+# Prometheus (9090) and Grafana (3001, dashboard "streamlab overview"); needs `make up`.
+obs-up:
+	$(COMPOSE) --profile observability up -d --no-deps prometheus grafana
+
+obs-down:
+	$(COMPOSE) --profile observability rm -sf prometheus grafana
 
 # Local CI (see ci/run.sh). `make ci` is the full run; MODE=fast is what the pre-push gate runs.
 .PHONY: ci ci-fast db-reset

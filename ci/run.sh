@@ -22,7 +22,9 @@
 #                           pyproject.toml or go.mod)
 #   E2E_BACKEND=ts          backend the e2e and live stages run against
 #   CI_MATRIX=full          with two or more backends, test every API/worker pair (not in phase 1)
-#   CI_IMAGES=1             also run the images stage (docker build --no-cache, removed in teardown)
+#   CI_IMAGES=1             also run the images stage (docker build --no-cache; teardown removes only
+#                           the streamlab-ci-*:run-<pid> images this run tagged)
+#   CI_PRUNE=1              teardown also runs `docker builder prune` (off by default: shared Docker)
 #   COMPOSE_PROJECT_NAME    compose project for the CI services (default streamlab-ci)
 #   CI_PORT_OFFSET          reserved, unused in phase 1
 #   CI_SCRATCH              scratch dir for TMPDIR, npm cache, browsers
@@ -303,10 +305,16 @@ stage_images() {
     STAGE_RC=0
     for d in "$PROJECT_DIR/web" "$PROJECT_DIR"/backends/*; do
         [ -f "$d/Dockerfile" ] || continue
-        name=streamlab-ci-$(basename "$d")
+        # tagged per run, so teardown removes only what this run built
+        name=streamlab-ci-$(basename "$d"):run-$$
         IMAGES_BUILT="$IMAGES_BUILT $name"
         built=1
-        step "docker build $name" "$d" docker build --no-cache -t "$name" .
+        if [ "$d" = "$PROJECT_DIR/web" ]; then
+            step "docker build $name" "$d" docker build --no-cache -t "$name" .
+        else
+            # backends build from the project root (the API image carries db/migrations)
+            step "docker build $name" "$PROJECT_DIR" docker build --no-cache -f "${d#"$PROJECT_DIR"/}/Dockerfile" -t "$name" .
+        fi
     done
     if [ "$built" = 0 ]; then SKIP_NOTE="no Dockerfiles yet"; return 77; fi
     return "$STAGE_RC"
@@ -353,7 +361,8 @@ do_teardown() {
     if [ -n "$IMAGES_BUILT" ]; then
         log_step "images"
         for img in $IMAGES_BUILT; do docker rmi -f "$img" || rc=1; done
-        docker builder prune -f --filter until=1h || rc=1
+        # the Docker build cache may be shared with other work: prune it only when asked
+        if [ "${CI_PRUNE:-0}" = 1 ]; then docker builder prune -f --filter until=1h || rc=1; fi
         IMAGES_BUILT=""
     fi
     return "$rc"

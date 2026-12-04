@@ -158,5 +158,10 @@ describe('loadConfig', () => {
     expect(c.s3.region).toBe('us-east-1');
     expect(c.allowedOrigins).toEqual(['http://localhost:3000']);
     expect(c.cookieSecure).toBe(false);
+    expect(c.workerMetricsHost).toBe('127.0.0.1');
+  });
+  it('lets the worker metrics host be set for containers', () => {
+    const c = loadConfig({ DATABASE_URL: 'postgresql://x', WORKER_METRICS_HOST: '0.0.0.0' });
+    expect(c.workerMetricsHost).toBe('0.0.0.0');
   });
 });
