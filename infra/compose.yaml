@@ -71,7 +71,11 @@ services:
     image: bluenviron/mediamtx:1.22.0-ffmpeg
     environment:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-dev-internal-token}
-      MTX_AUTHHTTPADDRESS: http://host.docker.internal:8080/internal/mediamtx/auth?token=${INTERNAL_TOKEN:-dev-internal-token}
+      # Where the hooks reach the API. Default: an API running on the host (dev, CI). `make up`
+      # sets STREAMLAB_HOOK_BASE_URL=http://api:8080 so the containerised API is reached over the
+      # compose network (host.docker.internal cannot reach a port published on 127.0.0.1 on Linux).
+      HOOK_BASE_URL: ${STREAMLAB_HOOK_BASE_URL:-http://host.docker.internal:8080}
+      MTX_AUTHHTTPADDRESS: ${STREAMLAB_HOOK_BASE_URL:-http://host.docker.internal:8080}/internal/mediamtx/auth?token=${INTERNAL_TOKEN:-dev-internal-token}
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     ports:
@@ -100,8 +104,10 @@ services:
       RTMP_INGEST_URL: rtmp://localhost:1935/live
       RECORDINGS_DIR: /recordings
       ALLOWED_ORIGINS: http://localhost:3000
-      # the web container (private Docker range) forwards the client IP in X-Forwarded-For
-      TRUST_PROXY: 127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
+      # the web container forwards the client IP in X-Forwarded-For (it overwrites any client-sent
+      # value, see web/scripts/overwrite-forwarded-for.cjs). Compose networks are carved from
+      # 172.16.0.0/12; the broader 10/8 and 192.168/16 ranges match Docker Desktop's gateway.
+      TRUST_PROXY: 127.0.0.1,::1,172.16.0.0/12
     ports:
       - '127.0.0.1:8080:8080'
     healthcheck:
