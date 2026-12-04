@@ -1,0 +1,43 @@
+{
+  "name": "streamlab-web",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "gen:client": "openapi-typescript ../contract/openapi.yaml -o src/lib/schema.d.ts",
+    "check:client": "node scripts/check-client.mjs"
+  },
+  "dependencies": {
+    "hls.js": "^1.6.0",
+    "next": "16.4.6",
+    "openapi-fetch": "^0.14.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5.0.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "16.4.6",
+    "jsdom": "^26.1.0",
+    "openapi-typescript": "^7.9.0",
+    "prettier": "^3.10.2",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  }
+}
