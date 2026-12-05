@@ -6,6 +6,8 @@
 // trusting this web container as a proxy (TRUST_PROXY), a client could pick its own
 // rate-limit bucket. Run this only where the web server is the first hop (as in compose);
 // behind another proxy it would hide the real client address.
+// A --require preload must be CommonJS.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const http = require('node:http');
 
 const emit = http.Server.prototype.emit;

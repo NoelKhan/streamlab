@@ -17,8 +17,7 @@ beforeAll(async () => {
 });
 afterAll(() => child?.kill());
 
-const seen = async (headers) =>
-  (await fetch(`http://127.0.0.1:${PORT}/`, { headers })).json();
+const seen = async (headers) => (await fetch(`http://127.0.0.1:${PORT}/`, { headers })).json();
 
 describe('overwrite-forwarded-for preload', () => {
   it('replaces a spoofed X-Forwarded-For with the socket address', async () => {
