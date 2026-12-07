@@ -93,3 +93,11 @@ N is the last local run's time times 1.5, plus 3 minutes of setup. The report is
 4. Phase 4: live chat (SSE and Postgres LISTEN/NOTIFY), view analytics, and an AI add-on (Whisper captions, local-model tagging with Ollama).
 
 Non-goals: payments, DRM, a CDN, a mobile app, a real deployment, email delivery.
+
+## Contributing
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the local checks and good first areas, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). This project is developed in the maintainer's Self-made monorepo and published here; references to `scripts/ci/` or root `.github/workflows/` point to that monorepo.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
