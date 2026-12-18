@@ -23,7 +23,7 @@ flowchart LR
 ```
 
 - **api** (`backends/ts`): REST API from `contract/openapi.yaml`, sessions and roles, presigned uploads, stream-key auth for MediaMTX.
-- **worker** (same image, other command): a Postgres-backed job queue (leases, retries). It transcodes uploads with ffmpeg (H.264 ladder, 4 s fMP4 segments, `master.m3u8`, poster, thumbnail sprite) and turns finished live recordings into videos.
+- **worker** (same image, other command): a Postgres-backed job queue (leases, retries). It transcodes uploads with ffmpeg (H.264 ladder, about 4 s fMP4 segments, `master.m3u8`, poster, thumbnail sprite) and turns finished live recordings into videos. [docs/encoding-and-packaging.md](docs/encoding-and-packaging.md) explains the ladder, segment and packaging choices with measured numbers.
 - **web** (`web`): the Next.js app, with `/api/*` proxied to the API.
 - **infra**: Postgres, SeaweedFS (buckets `streamlab-uploads` private, `streamlab-media` public read) and MediaMTX in `infra/compose.yaml`.
 
